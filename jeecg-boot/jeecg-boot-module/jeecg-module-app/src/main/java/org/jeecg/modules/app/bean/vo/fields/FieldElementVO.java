@@ -30,7 +30,7 @@ public class FieldElementVO implements Serializable {
     private Integer sort;
 
     @Schema(description = "是否显示")
-    private Integer isShow;
+    private Integer visible;
 
     @Schema(description = "组件属性")
     private FieldAttributeVO attributes;

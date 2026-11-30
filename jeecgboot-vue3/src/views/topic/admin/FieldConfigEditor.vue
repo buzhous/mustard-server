@@ -2,7 +2,7 @@
   <div class="field-config-editor">
     <div class="fce-header">
       <span class="fce-title">物品字段配置</span>
-      <span class="fce-tip">图标(1)、名称(2)、类别(3) 为必填三要素，不可移除；字段来源为基础配置 &gt; 字段管理字典，主题类型由字段配置自动推导</span>
+      <span class="fce-tip">图标(1)、名称(2)、类别(3) 为必填三要素，数量(7)、价格(6)、描述(8) 为默认字段：均不可移除，缺失自动补齐；字段来源为基础配置 &gt; 字段管理字典，主题类型由字段配置自动推导</span>
     </div>
     <div class="fce-toolbar">
       <a-select
@@ -22,7 +22,7 @@
           <a-input v-model:value="row.name" class="fce-name-input" placeholder="组件字段名" />
           <span class="fce-sort-label">排序 {{ index + 1 }}</span>
           <span class="fce-show-label">显示</span>
-          <a-switch v-model:checked="row.isShow" size="small" />
+          <a-switch v-model:checked="row.visible" size="small" />
           <span class="fce-row-actions">
             <a-button type="link" size="small" :disabled="index === 0" @click="moveRow(index, -1)">上移</a-button>
             <a-button type="link" size="small" :disabled="index === rows.length - 1" @click="moveRow(index, 1)">下移</a-button>
@@ -30,7 +30,7 @@
               {{ row.advancedVisible ? '收起' : '高级(JSON)' }}
             </a-button>
             <a-button
-              v-if="!isRequiredElement(row.element)"
+              v-if="!isLockedElement(row.element)"
               type="link"
               size="small"
               danger
@@ -38,7 +38,7 @@
             >
               移除
             </a-button>
-            <a-tooltip v-else title="必填三要素不可移除">
+            <a-tooltip v-else :title="isDefaultElement(row.element) ? '默认字段不可移除' : '必填三要素不可移除'">
               <a-button type="link" size="small" disabled>移除</a-button>
             </a-tooltip>
           </span>
@@ -67,7 +67,7 @@
   interface RowItem {
     element: number;
     name: string;
-    isShow: boolean;
+    visible: boolean;
     attributesText: string;
     contentText: string;
     advancedVisible: boolean;
@@ -91,13 +91,21 @@
     }
   });
 
+  // 必填三要素（不可移除 + 名称必填校验 + 缺失自动补齐）
   const REQUIRED_ELEMENTS = [1, 2, 3];
+  // 默认字段：数量(7)/价格(6)/描述(8)——新增预置、编辑不可移除、缺失自动补齐
+  const DEFAULT_ELEMENTS = [6, 7, 8];
+  const LOCKED_ELEMENTS = [...REQUIRED_ELEMENTS, ...DEFAULT_ELEMENTS];
+  // 新增主题默认预置：必填三要素 + 默认字段（价格/数量/描述）
+  const PRESET_ELEMENTS = [...REQUIRED_ELEMENTS, ...DEFAULT_ELEMENTS];
 
   const rows = ref<RowItem[]>([]);
   const addElementKey = ref<number | undefined>(undefined);
   let lastEmitted = '';
 
   const isRequiredElement = (element: number) => REQUIRED_ELEMENTS.includes(element);
+  const isLockedElement = (element: number) => LOCKED_ELEMENTS.includes(element);
+  const isDefaultElement = (element: number) => DEFAULT_ELEMENTS.includes(element);
   const elementLabel = (element: number) =>
     dictOptions.value.find((item) => item.element === element)?.name || `组件${element}`;
 
@@ -120,12 +128,12 @@
 
   const derivedTypeLabel = computed(() => ({ 1: '基础型', 2: '多媒体型', 3: '模型型', 4: '扩展型' }[derivedType.value] || '未知'));
 
-  function createRow(element: number, name?: string, isShow = true, attributesText = '', contentText = ''): RowItem {
+  function createRow(element: number, name?: string, visible = true, attributesText = '', contentText = ''): RowItem {
     const meta = dictOptions.value.find((item) => item.element === element);
     return {
       element,
       name: name ?? meta?.name ?? '',
-      isShow,
+      visible,
       attributesText,
       contentText,
       advancedVisible: false,
@@ -136,15 +144,15 @@
     // 自身 emit 导致的回写不再重建行（避免重置编辑状态）
     if (value === lastEmitted) return;
     if (!value) {
-      // 默认预置必填三要素
-      rows.value = REQUIRED_ELEMENTS.map((element) => createRow(element));
+      // 默认预置：必填三要素 + 默认字段（价格/数量/描述）
+      rows.value = PRESET_ELEMENTS.map((element) => createRow(element));
       emitValue();
       return;
     }
     try {
       const parsed = JSON.parse(value);
       if (!Array.isArray(parsed)) {
-        rows.value = REQUIRED_ELEMENTS.map((element) => createRow(element));
+        rows.value = PRESET_ELEMENTS.map((element) => createRow(element));
         emitValue();
         return;
       }
@@ -161,19 +169,19 @@
           createRow(
             item.element,
             typeof item.name === 'string' ? item.name : undefined,
-            !(item.isShow === 0),
+            !(item.visible === 0),
             item.attributes ? JSON.stringify(item.attributes) : '',
             item.content ? JSON.stringify(item.content) : '',
           ),
         );
-      // 保证必填三要素存在
-      for (const element of REQUIRED_ELEMENTS) {
+      // 保证必填三要素与默认字段（价格/数量/描述）存在：缺失自动补齐
+      for (const element of LOCKED_ELEMENTS) {
         if (!rows.value.some((row) => row.element === element)) {
           rows.value.push(createRow(element));
         }
       }
     } catch (e) {
-      rows.value = REQUIRED_ELEMENTS.map((element) => createRow(element));
+      rows.value = PRESET_ELEMENTS.map((element) => createRow(element));
       emitValue();
     }
   }
@@ -184,7 +192,7 @@
         element: row.element,
         name: row.name,
         sort: index + 1,
-        isShow: row.isShow ? 1 : 0,
+        visible: row.visible ? 1 : 0,
       };
       if (row.attributesText && row.attributesText.trim()) {
         try {
@@ -233,7 +241,7 @@
   /** 校验：组件属性/组件内容必须为合法 JSON 对象；返回错误信息，null 表示通过 */
   function validate(): string | null {
     if (rows.value.length === 0) {
-      return '字段配置不能为空，必须包含：图标(1)、名称(2)、类别(3)';
+      return '字段配置不能为空，必须包含：图标(1)、名称(2)、类别(3) 及默认字段：价格(6)、数量(7)、描述(8)';
     }
     for (const row of rows.value) {
       if (isRequiredElement(row.element) && (!row.name || !row.name.trim())) {
@@ -265,7 +273,7 @@
   );
 
   watch(
-    () => [rows.value.map((row) => row.name).join('|'), rows.value.map((row) => row.isShow).join('|'), rows.value.length],
+    () => [rows.value.map((row) => row.name).join('|'), rows.value.map((row) => row.visible).join('|'), rows.value.length],
     () => emitValue(),
   );
 

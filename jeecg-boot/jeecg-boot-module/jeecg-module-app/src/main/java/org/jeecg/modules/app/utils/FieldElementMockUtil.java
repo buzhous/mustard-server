@@ -22,7 +22,7 @@ public class FieldElementMockUtil {
         fieldElementVO.setElement(FieldElementEnum.name.getElement());
         fieldElementVO.setName(FieldElementEnum.name.name());
         fieldElementVO.setSort(1);
-        fieldElementVO.setIsShow(1);
+        fieldElementVO.setVisible(1);
 
         FieldAttributeVO fieldAttributeVO = new FieldAttributeVO();
         fieldElementVO.setAttributes(fieldAttributeVO);
@@ -45,7 +45,7 @@ public class FieldElementMockUtil {
         fieldElementVO.setElement(FieldElementEnum.icon.getElement());
         fieldElementVO.setName(FieldElementEnum.icon.name());
         fieldElementVO.setSort(1);
-        fieldElementVO.setIsShow(1);
+        fieldElementVO.setVisible(1);
         FieldAttributeVO fieldAttributeVO = new FieldAttributeVO();
         fieldElementVO.setAttributes(fieldAttributeVO);
         ElementContentVO elementContentVO = new ElementContentVO();
@@ -65,7 +65,7 @@ public class FieldElementMockUtil {
         fieldElementVO.setElement(FieldElementEnum.description.getElement());
         fieldElementVO.setName(FieldElementEnum.description.name());
         fieldElementVO.setSort(1);
-        fieldElementVO.setIsShow(1);
+        fieldElementVO.setVisible(1);
         FieldAttributeVO fieldAttributeVO = new FieldAttributeVO();
         fieldElementVO.setAttributes(fieldAttributeVO);
         ElementContentVO elementContentVO = new ElementContentVO();
@@ -85,7 +85,7 @@ public class FieldElementMockUtil {
         fieldElementVO.setElement(FieldElementEnum.category.getElement());
         fieldElementVO.setName(FieldElementEnum.category.name());
         fieldElementVO.setSort(1);
-        fieldElementVO.setIsShow(1);
+        fieldElementVO.setVisible(1);
         FieldAttributeVO fieldAttributeVO = new FieldAttributeVO();
         fieldElementVO.setAttributes(fieldAttributeVO);
         ElementContentVO elementContentVO = new ElementContentVO();
@@ -105,7 +105,7 @@ public class FieldElementMockUtil {
         fieldElementVO.setElement(FieldElementEnum.level.getElement());
         fieldElementVO.setName(FieldElementEnum.level.name());
         fieldElementVO.setSort(1);
-        fieldElementVO.setIsShow(1);
+        fieldElementVO.setVisible(1);
         FieldAttributeVO fieldAttributeVO = new FieldAttributeVO();
         fieldElementVO.setAttributes(fieldAttributeVO);
         ElementContentVO elementContentVO = new ElementContentVO();

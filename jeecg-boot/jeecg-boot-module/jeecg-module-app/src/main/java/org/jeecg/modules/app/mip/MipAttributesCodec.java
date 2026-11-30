@@ -7,7 +7,7 @@ import com.alibaba.fastjson.JSONObject;
 /**
  * MIP v1 fields 原地升级编解码器（MIP 协议 10.3 最终方案 #1/#3）
  * <p>
- * fields 组件对象结构：{element, name, sort, isShow, attributes, content}（保持不变），
+ * fields 组件对象结构：{element, name, sort, visible, attributes, content}（保持不变），
  * 仅追加 sensitivity 键 —— App/服务端既有 fields 引用继续工作，content 仍为值载体。
  * <p>
  * sensitivity 为<strong>服务端单点计算</strong>：注册表默认 + Profile 覆盖（仅 private→restricted）
@@ -79,7 +79,7 @@ public final class MipAttributesCodec {
     }
 
     /**
-     * fields 原地升级：为每个组件对象追加 sensitivity 键（保留 element/name/sort/isShow/attributes/content 全部既有键）。
+     * fields 原地升级：为每个组件对象追加 sensitivity 键（保留 element/name/sort/visible/attributes/content 全部既有键）。
      * 幂等：已有 sensitivity 直接按当前规则重算覆盖。
      *
      * @param fieldsJson 原 fields JSON 字符串

@@ -254,7 +254,7 @@ public class AppOpenService {
             replayResult.setResult(cached.getJSONObject("result"));
             return replayResult;
         }
-        // attributes [{element,value}] → fields [{element,name,sort,isShow,content}]
+        // attributes [{element,value}] → fields [{element,name,sort,visible,content}]
         Integer quantity = null;
         JSONArray fields = new JSONArray();
         int sort = 0;
@@ -273,7 +273,7 @@ public class AppOpenService {
             f.put("element", element);
             f.put("name", def == null ? String.valueOf(element) : def.name());
             f.put("sort", ++sort);
-            f.put("isShow", 1);
+            f.put("visible", 1);
             f.put("content", contentFor(element, value));
             fields.add(f);
         }
@@ -449,7 +449,7 @@ public class AppOpenService {
                 f.put("element", element);
                 f.put("name", def == null ? String.valueOf(element) : def.name());
                 f.put("sort", ++sort);
-                f.put("isShow", 1);
+                f.put("visible", 1);
                 f.put("content", contentFor(element, attr.get("value")));
                 fields.add(f);
             }
@@ -575,7 +575,7 @@ public class AppOpenService {
             f.put("element", el);
             f.put("name", def == null ? String.valueOf(el) : def.name());
             f.put("sort", ++sort);
-            f.put("isShow", 1);
+            f.put("visible", 1);
             f.put("content", contentFor(el, en.getValue()));
             fields.add(f);
         }
