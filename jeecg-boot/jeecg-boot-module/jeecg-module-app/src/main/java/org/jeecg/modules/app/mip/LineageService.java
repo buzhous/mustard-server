@@ -109,6 +109,23 @@ public class LineageService {
     }
 
     /**
+     * 该 ori_id 对指定持有者是否已发生 destroy 终止事件（MIP 协议 5.2 终链）。
+     * <p>
+     * 彻底删除（purge）会物理清除 sync 行，此守卫用于写路径防止同 oriId+同用户
+     * 「复活」僵尸行；跨用户殷墟拾取（ruins_pick，from_uid 为原持有者）不受影响。
+     */
+    public boolean hasTerminated(String oriId, String userId) {
+        if (oriId == null || oriId.isBlank() || userId == null || userId.isBlank()) {
+            return false;
+        }
+        Long count = lineageMapper.selectCount(new LambdaQueryWrapper<ItemLineage>()
+                .eq(ItemLineage::getOriId, oriId)
+                .eq(ItemLineage::getEventType, MipEventType.DESTROY.getCode())
+                .eq(ItemLineage::getFromUid, hashUid(userId)));
+        return count != null && count > 0;
+    }
+
+    /**
      * 链完整性校验 + 事件出域视图（开放平台 /app/open/item/lineage，设计方案 4.3）：
      * 逐事件重算 MipHashUtil.eventHash(prevHash, eventBody) 比对存储 hash，并校验链式 prevHash 衔接。
      * events 仅含出域最小字段集（opType/operator/prevHash/hash/occurredAt/qty），uid 均已哈希。

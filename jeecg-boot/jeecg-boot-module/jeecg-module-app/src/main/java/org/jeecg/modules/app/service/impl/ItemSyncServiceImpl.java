@@ -40,6 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> implements IItemSyncService {
@@ -167,6 +168,13 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         // 校验用户ID是否存在
         if (ObjectUtil.isEmpty(syncIdReqVO.getUserId())) {
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+
+        // MIP 协议 5.2：destroy 为账本终止事件，其后该 ori_id 不允许新事件。
+        // 彻底删除（purge）会物理清除 sync 行，此处拦截按 oriId+同用户「复活」僵尸骨架
+        // （2026-12-01 事故：purge 后他端删除队列触发重建空骨架 + 违规 mint 账本事件）
+        if (lineageService.hasTerminated(syncIdReqVO.getOriId(), syncIdReqVO.getUserId())) {
+            throw new AppException(ExceptionEnum.ITEM_DESTROYED);
         }
 
         ItemSync itemSync = new ItemSync();
@@ -318,6 +326,11 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
      */
     private boolean doDestroy(ItemSyncReqVO syncVO, boolean toRecycle) {
         ItemSync itemSyncExist = validateAndGetItemSync(syncVO);
+        // 删除/销毁快照仓位透传：sync 行的 station 字段为非持久化（下发时由
+        // fillStationFromItemInfo 从 info 实时透传），DB 读出必为 null——不在此
+        // 补齐，回收站/殷墟快照将不带仓位，而 info 档案随删除出库、快照成为
+        // 唯一可恢复来源，恢复后卡片仓位标签将永久丢失
+        fillStationFromItemInfo(java.util.List.of(itemSyncExist));
         // 在途/待确认转移的物品锁定：不可销毁/删除
         if (isItemLocked(itemSyncExist.getItemId())) {
             throw new AppException(ExceptionEnum.ITEM_IN_TRANSIT);
@@ -370,6 +383,9 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             appendDestroyLineage(itemSyncExist, newVersion, null,
                     toRecycle ? MipEventType.RECYCLE : MipEventType.RUINS_DROP);
         }
+        // 物品档案删除：sync 墓碑只负责多端广播，info 档案行随删除一并出库
+        // （回收站数据独立存 recycle 表不依赖 info；恢复由 save 链路重建 info）
+        itemInfoService.removeById(itemSyncExist.getItemId());
         // 检索索引同步删除（同步行已置 DESTROYED，rebuild 判无有效行即删索引行）
         searchIndexService.rebuild(itemSyncExist.getItemId());
         return result;
@@ -499,6 +515,61 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         ItemSyncDownloadRspVO rspVO = new ItemSyncDownloadRspVO();
         BeanUtil.copyProperties(itemSyncExist, rspVO);
         return rspVO;
+    }
+
+    /**
+     * 该用户的同步记录总数（不滤 fields/status，与增量首页 total 口径一致）。
+     * 供节流静默空响应回带：多端共享节流键（ail:sync:pull:{userId}）时，
+     * 新端首拉会被其他设备的高频拉取锁入静默空（如 6s tick 的模拟器锁住真机首拉），
+     * 空响应若不带 total，客户端漂移自愈（total>0 且≠本地数 → 全量重拉）无法触发。
+     */
+    @Override
+    public long countUserSyncRows(String userId) {
+        return this.count(new LambdaQueryWrapper<ItemSync>().eq(ItemSync::getUserId, userId));
+    }
+
+    /**
+     * 物品摘要对账实现：分页返回该用户全部同步行轻量摘要（不过滤 fields/status，
+     * 墓碑行也在摘要中以便客户端识别本地幽灵）。简单 pageNo/pageSize 分页
+     * （按 id 排序保证页间稳定）；幂等轻量读，供客户端每次启动做两阶段对账第一阶段
+     */
+    @Override
+    public ItemSyncDigestRspVO syncDigest(String userId, Integer pageNo, Integer pageSize) {
+        int size = Math.min(Math.max(pageSize == null ? 500 : pageSize, 1), 1000);
+        int no = pageNo == null ? 1 : Math.max(pageNo, 1);
+        // 口径与增量 needAddList 对齐：排除 fields 空的 makeSyncId 预建骨架行——
+        // 骨架行永远不会下发明细、客户端不落库，若混入摘要会使存活集合恒大于
+        // 本地物品数，导致每次启动对账都误判「明细缺失」而空转一次全量重拉。
+        // 墓碑行（status=3，软墓碑 fields='[]' 非空）保留返回，客户端按状态识别
+        LambdaQueryWrapper<ItemSync> digestWrapper = new LambdaQueryWrapper<ItemSync>()
+                .eq(ItemSync::getUserId, userId)
+                .isNotNull(ItemSync::getFields)
+                .ne(ItemSync::getFields, "")
+                .orderByAsc(ItemSync::getId)
+                .last("LIMIT " + (long) (no - 1) * size + "," + size);
+        List<ItemSync> rows = this.list(digestWrapper);
+        long total = this.count(new LambdaQueryWrapper<ItemSync>()
+                .eq(ItemSync::getUserId, userId)
+                .isNotNull(ItemSync::getFields)
+                .ne(ItemSync::getFields, ""));
+        List<ItemSyncDigestRspVO.ItemDigestVO> list = rows.stream().map(row -> {
+            ItemSyncDigestRspVO.ItemDigestVO vo = new ItemSyncDigestRspVO.ItemDigestVO()
+                    .setItemId(row.getItemId())
+                    .setOriId(row.getOriId())
+                    .setStatus(row.getStatus())
+                    .setVersion(row.getVersion())
+                    .setQuantity(row.getQuantity());
+            if (row.getUpdateTime() != null) {
+                vo.setUpdateTime(row.getUpdateTime().getTime());
+            }
+            return vo;
+        }).collect(Collectors.toList());
+        boolean hasMore = (long) no * size < total;
+        return new ItemSyncDigestRspVO()
+                .setTotal(total)
+                .setHasMore(hasMore)
+                .setNextNo(hasMore ? no + 1 : null)
+                .setList(list);
     }
 
     @Override

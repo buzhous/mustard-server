@@ -38,4 +38,7 @@ public class ItemSyncDownloadReqVO implements Serializable {
     @Schema(description = "翻页游标：上一页最后一条记录 id（配合 lastSyncTime=游标时间续拉，防同毫秒漏页）")
     private Long cursorId;
 
+    @Schema(description = "强制全量豁免节流（对账/自愈触发的全量重拉，lastSyncTime=0 语义明确要求完整数据）")
+    private Boolean forceFull;
+
 }

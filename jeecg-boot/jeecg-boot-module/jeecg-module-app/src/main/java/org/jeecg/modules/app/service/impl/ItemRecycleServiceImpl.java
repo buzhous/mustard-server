@@ -59,6 +59,9 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
     private LineageService lineageService;
 
     @Autowired
+    private org.jeecg.modules.app.service.IItemInfoService itemInfoService;
+
+    @Autowired
     private org.jeecg.modules.app.service.ItemSearchIndexService searchIndexService;
 
     @Override
@@ -122,8 +125,13 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
                 // 全量删除：恢复状态即可（删除时未扣库存与记录数量）
                 update.setStatus(SyncStatusEnum.SUCCESS.getCode());
                 itemSyncMapper.updateById(update);
+                // info 档案行重建：删除时随 destroyItemCompletely 出库，而仓位等
+                // 下发字段由 fillStationFromItemInfo 从 info 实时透传——不重建则
+                // 恢复后物品卡片丢失仓位标签（且 info 上的档案数据永久缺失）。
+                // 回收站快照（BeanUtil 拷贝时含全列）即删除前档案
+                restoreItemInfoFromRecycle(recycle);
             } else {
-                // 部分删除：同步记录与库存数量累加
+                // 部分删除：同步记录与库存数量累加（info 行未出库，无需重建）
                 update.setQuantity(ObjectUtil.defaultIfNull(exist.getQuantity(), 0) + recycleQuantity);
                 itemSyncMapper.updateById(update);
                 ItemUserInventory inventory = itemUserInventoryService.queryUserItem(userId, exist.getItemId());
@@ -146,6 +154,33 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         return restoredOk;
     }
 
+    /**
+     * 用回收站快照重建 info 档案行（全量删除恢复专用）：
+     * 快照即删除前的完整档案（BeanUtil 拷贝含 name/icon/fields/stationId 等），
+     * 主键 itemId 与 info.id 同键。info 是仓位等下发字段与档案数据的真源，
+     * 缺失会导致恢复后卡片仓位标签丢失、档案数据缺失
+     */
+    private void restoreItemInfoFromRecycle(ItemRecycle recycle) {
+        String itemId = recycle.getItemId();
+        Long infoId = Long.valueOf(itemId);
+        org.jeecg.modules.app.entity.ItemInfo info = BeanUtil.copyProperties(recycle,
+                org.jeecg.modules.app.entity.ItemInfo.class);
+        info.setId(infoId);
+        info.setStatus(SyncStatusEnum.SUCCESS.getCode());
+        // 字段名差异映射：快照存 categoryId，info 档案列是 category（同语义均存类别ID）
+        info.setCategory(recycle.getCategoryId());
+        // createTime 快照值是删除时间而非物品创建时间，清空交由自动填充
+        info.setCreateTime(null);
+        info.setUpdateTime(null);
+        org.jeecg.modules.app.entity.ItemInfo exist = itemInfoService.getById(infoId);
+        if (exist == null) {
+            itemInfoService.save(info);
+        } else {
+            // 已存在（理论上全量删除后不会存在，防御性回填快照列）
+            itemInfoService.updateById(info);
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     @JLock(lockKey = "'" + LockConstant.ITEM_RECYCLE_LOCK + "' + #recycleId")
@@ -158,15 +193,13 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
         this.baseMapper.deleteById(recycle.getId());
-        // 全量删除对应的同步记录（已销毁状态）一并彻底删除；部分删除的正常记录保留
-        itemSyncMapper.delete(new QueryWrapper<ItemSync>().lambda()
-                .eq(ItemSync::getOriId, recycle.getOriId())
-                .eq(ItemSync::getUserId, userId)
-                .eq(ItemSync::getItemId, recycle.getItemId())
-                .eq(ItemSync::getStatus, SyncStatusEnum.DESTROYED.getCode()));
+        // 软墓碑（隐私收敛 + 广播保留）：清除内容列保留 id/status，
+        // needDeleteList 持续广播彻底删除事件，90 天 GC 后物理出库
+        itemSyncMapper.markPurgedIfDestroyed(recycle.getOriId(), userId,
+                recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
         // MIP 流转账本：彻底删除（账本终止事件；幂等键=回收站记录）
         appendPurgeLineage(recycle, LineageService.OPERATOR_USER);
-        // 检索索引同步删除（DESTROYED 同步行已物理清除）
+        // 检索索引同步删除（DESTROYED 同步行已内容清除）
         searchIndexService.rebuild(recycle.getItemId());
         return true;
     }
@@ -180,11 +213,9 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         int count = 0;
         for (ItemRecycle recycle : all) {
             this.baseMapper.deleteById(recycle.getId());
-            itemSyncMapper.delete(new QueryWrapper<ItemSync>().lambda()
-                    .eq(ItemSync::getOriId, recycle.getOriId())
-                    .eq(ItemSync::getUserId, userId)
-                    .eq(ItemSync::getItemId, recycle.getItemId())
-                    .eq(ItemSync::getStatus, SyncStatusEnum.DESTROYED.getCode()));
+            // 软墓碑：清除内容保留广播载体（同 purgeRecycle）
+            itemSyncMapper.markPurgedIfDestroyed(recycle.getOriId(), userId,
+                    recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
             // MIP 流转账本：用户主动清空同样为 destroy 终止事件（operator=user）
             appendPurgeLineage(recycle, LineageService.OPERATOR_USER);
             // 检索索引同步删除
@@ -204,11 +235,9 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         int count = 0;
         for (ItemRecycle recycle : expired) {
             this.baseMapper.deleteById(recycle.getId());
-            itemSyncMapper.delete(new QueryWrapper<ItemSync>().lambda()
-                    .eq(ItemSync::getOriId, recycle.getOriId())
-                    .eq(ItemSync::getUserId, recycle.getUserId())
-                    .eq(ItemSync::getItemId, recycle.getItemId())
-                    .eq(ItemSync::getStatus, SyncStatusEnum.DESTROYED.getCode()));
+            // 软墓碑：恢复窗口已过（30 天），清除内容保留广播载体（同 purgeRecycle）
+            itemSyncMapper.markPurgedIfDestroyed(recycle.getOriId(), recycle.getUserId(),
+                    recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
             // MIP 流转账本：超期自动清除同样为 destroy 终止事件（operator=system）
             appendPurgeLineage(recycle, LineageService.OPERATOR_SYSTEM);
             // 检索索引同步删除

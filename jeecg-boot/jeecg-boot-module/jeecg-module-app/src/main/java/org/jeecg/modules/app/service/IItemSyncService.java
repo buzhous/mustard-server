@@ -102,6 +102,22 @@ public interface IItemSyncService extends IService<ItemSync> {
     ItemSyncDownloadIncrementalRspVO syncDownloadIncremental(ItemSyncDownloadReqVO syncVO);
 
     /**
+     * 物品摘要对账（两阶段轻量对账专用，GET 分页）：
+     * 返回该用户全部同步行的轻量摘要（无 fields 等重字段），客户端每次启动
+     * 据此与本地物品集合比对——一致则零明细流量完成对账；有差异（本地幽灵/
+     * 缺失/版本过期）再触发全量明细拉取（forceFull 节流豁免）。
+     * 幂等轻量读，不做 10s 拉取节流（仅受全局限流约束）
+     */
+    ItemSyncDigestRspVO syncDigest(String userId, Integer pageNo, Integer pageSize);
+
+    /**
+     * 该用户的同步记录总数（不滤 fields/status）：节流静默空响应据此回带 total，
+     * 客户端发现本地与服务端条数不一致即触发全量重拉自愈（多端共享节流键时
+     * 新端首拉被其他设备拉取节奏锁入静默空，无 total 则永久停留空状态）
+     */
+    long countUserSyncRows(String userId);
+
+    /**
      * 从销毁物品记录同步物品（写入完整物品信息、库存与同步记录，返回同步后的记录）
      */
     ItemSync syncFromRuins(ItemSyncReqVO syncVO);

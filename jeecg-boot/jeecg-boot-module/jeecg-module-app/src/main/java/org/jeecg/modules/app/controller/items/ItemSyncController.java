@@ -192,6 +192,20 @@ public class ItemSyncController extends JeecgController<ItemSync, IItemSyncServi
         return Result.OK(downloadRspVO);
     }
 
+    @Operation(summary = "物品摘要对账（两阶段轻量对账第一阶段）")
+    @GetMapping("/digest")
+    public Result<ItemSyncDigestRspVO> syncDigest(@RequestParam(required = false) Integer pageNo,
+                                                  @RequestParam(defaultValue = "500") Integer pageSize) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            return Result.error(ExceptionEnum.USER_INFO_NOT_EXIST.getMsg());
+        }
+        // 摘要为幂等轻量读（无 fields 等重字段），不做 10s 拉取节流：
+        // 对账语义明确要求每次启动获取全量摘要，客户端据判定结果决定是否拉明细
+        ItemSyncDigestRspVO digestRspVO = itemSyncService.syncDigest(loginUser.getId(), pageNo, pageSize);
+        return Result.OK(digestRspVO);
+    }
+
     @Operation(summary = "增量同步下载（基于时间戳）")
     @PostMapping("/download/incremental")
     public Result<ItemSyncDownloadIncrementalRspVO> syncDownloadIncremental(@RequestBody ItemSyncDownloadReqVO syncVO) {
@@ -200,11 +214,21 @@ public class ItemSyncController extends JeecgController<ItemSync, IItemSyncServi
             return Result.error(ExceptionEnum.USER_INFO_NOT_EXIST.getMsg());
         }
         syncRateLimitService.checkLimit(loginUser.getId());
-        // L4 节流（P2-8）：10s 窗口内且服务端无更新 → 静默空增量（客户端按空结果推进水位，不重试）
-        if (!syncRateLimitService.checkPullInterval(loginUser.getId())) {
+        // L4 节流（P2-8）：10s 窗口内且服务端无更新 → 静默空增量（客户端按空结果推进水位，不重试）。
+        // 空响应必须回带 total：节流键按 userId 共享，多端场景新端首拉会被其他设备的拉取节奏
+        // 锁入静默空（如 6s tick 的模拟器锁住真机首拉），客户端靠 total≠本地数 触发全量重拉自愈。
+        // forceFull 豁免：对账/自愈触发的全量重拉（lastSyncTime=0）语义明确要求完整数据，
+        // 立即放行——替代旧版客户端「等待 11s 再重试」的绕窗补丁
+        if (!Boolean.TRUE.equals(syncVO.getForceFull())
+                && !syncRateLimitService.checkPullInterval(loginUser.getId())) {
+            // 静默空响应的 serverTime 必须回传客户端原水位（lastSyncTime）而非当前时刻：
+            // 若回传当前时刻，客户端会推进水位越过「本次节流窗口内写入的变更」
+            // （如 10s 窗口内另一端删除产生的墓碑），这些变更将永久漏拉，只能等
+            // total 漂移自愈或启动对账兜底。回传原水位则下次放行拉取必然补齐窗口内变更
             ItemSyncDownloadIncrementalRspVO empty = new ItemSyncDownloadIncrementalRspVO()
-                    .setServerTime(System.currentTimeMillis())
+                    .setServerTime(syncVO.getLastSyncTime() == null ? 0L : syncVO.getLastSyncTime())
                     .setTotalCount(0)
+                    .setTotal(itemSyncService.countUserSyncRows(loginUser.getId()))
                     .setHasMore(false);
             return Result.OK(empty);
         }
