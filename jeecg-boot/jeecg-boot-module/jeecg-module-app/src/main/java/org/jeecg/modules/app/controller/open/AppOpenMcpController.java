@@ -80,7 +80,7 @@ public class AppOpenMcpController {
                     "fields", Map.of("type", "string", "description", "逗号分隔的 attributes element 列表，如 name,price 对应 element 编号")),
                     List.of("keyword")),
             tool("get_stats", "物品聚合统计（总数/按状态/按分类/总价值，仅聚合值无明细）", Map.of(), List.of()),
-            tool("parse_item_draft", "自然语言建档解析服务（不落库）。将用户对物品的描述解析为结构化草稿：draft 草稿卡 + attributes 可提交数组 + confidence 置信度 + manualFill 敏感字段手动补录提示。restricted 字段（证件号/密码/精确位置等）绝不参与解析。名称（element 2）不得超过 25 个字，超长请提炼缩写。创建动作：attributes 与 confidence 经二次确认后调用 add_item（>=85 直接入库，<85 转草稿态由用户在 App 确认）。", Map.of(
+            tool("parse_item_draft", "自然语言建档解析服务（不落库）。将用户对物品的描述解析为结构化草稿：draft 草稿卡 + attributes 可提交数组 + confidence 置信度 + manualFill 敏感字段手动补录提示。restricted 字段（证件号/密码/精确位置等）绝不参与解析。名称（element 2）不得超过 25 个字，超长请提炼缩写；数量（element 7）为 1~999999 的整数；价格（element 6）不超过 999999999；特殊描述（element 9）不超过 128 个字；未知自定义字段文本不超过 42 个字。创建动作：attributes 与 confidence 经二次确认后调用 add_item（>=85 直接入库，<85 转草稿态由用户在 App 确认）。", Map.of(
                     "text", Map.of("type", "string", "description", "物品的自然语言描述（必填）"),
                     "image_url", Map.of("type", "string", "description", "可选：物品图片 URL（http/https），辅助识别")),
                     List.of("text")),
@@ -91,7 +91,7 @@ public class AppOpenMcpController {
                             "items", Map.of(
                                     "type", "object",
                                     "properties", Map.of(
-                                            "element", Map.of("type", "integer", "description", "组件编号，如 1=图标 2=名称(≤25字) 3=类别 7=数量"),
+                                            "element", Map.of("type", "integer", "description", "组件编号，如 1=图标 2=名称(≤25字) 3=类别 6=价格(0~999999999) 7=数量(1~999999) 9=特殊描述(≤128字)，未知自定义字段文本≤42字"),
                                             "value", Map.of("description", "组件值，类型随组件而定")),
                                     "required", List.of("element", "value"))),
                     "confidence", Map.of("type", "number", "description", "解析置信度 0-100，≥85 直接入库，否则草稿"),
@@ -106,7 +106,7 @@ public class AppOpenMcpController {
                             "items", Map.of(
                                     "type", "object",
                                     "properties", Map.of(
-                                            "element", Map.of("type", "integer", "description", "组件编号，如 1=图标 2=名称(≤25字) 3=类别 7=数量"),
+                                            "element", Map.of("type", "integer", "description", "组件编号，如 1=图标 2=名称(≤25字) 3=类别 6=价格(0~999999999) 7=数量(1~999999) 9=特殊描述(≤128字)，未知自定义字段文本≤42字"),
                                             "value", Map.of("description", "组件值，类型随组件而定")),
                                     "required", List.of("element", "value"))),
                     "confidence", Map.of("type", "number", "description", "解析置信度 0-100，≥85 恢复正常态，<85 转草稿；不传保持原状态"),

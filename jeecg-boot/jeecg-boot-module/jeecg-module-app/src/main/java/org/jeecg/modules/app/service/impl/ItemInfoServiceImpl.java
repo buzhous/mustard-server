@@ -15,6 +15,8 @@ import org.jeecg.modules.app.bean.enums.SyncStatusEnum;
 import org.jeecg.modules.app.bean.exception.AppException;
 import org.jeecg.modules.app.bean.vo.item.ItemInfoCreateVO;
 import org.jeecg.modules.app.bean.vo.item.ItemInfoQueryVO;
+import org.jeecg.modules.app.bean.vo.fields.ElementAttributeVO;
+import org.jeecg.modules.app.bean.vo.fields.FieldElementVO;
 import org.jeecg.modules.app.constant.StationConstant;
 import org.jeecg.modules.app.entity.ItemInfo;
 import org.jeecg.modules.app.entity.warehouse.UserStationBind;
@@ -22,6 +24,7 @@ import org.jeecg.modules.app.entity.warehouse.UserStorage;
 import org.jeecg.modules.app.entity.warehouse.UserVirtualStation;
 import org.jeecg.modules.app.mapper.ItemInfoMapper;
 import org.jeecg.modules.app.mip.LineageService;
+import org.jeecg.modules.app.mip.MipComponentRegistry;
 import org.jeecg.modules.app.mip.MipEventType;
 import org.jeecg.modules.app.mip.MipWriteSupport;
 import org.jeecg.modules.app.service.IItemInfoService;
@@ -32,6 +35,7 @@ import org.jeecg.modules.app.service.ItemSearchIndexService;
 import org.jeecg.modules.app.utils.FieldElementUtil;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +45,27 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
 
     /** 物品名称最大长度（App 端输入框 maxLength 同步为 25） */
     private static final int ITEM_NAME_MAX_LENGTH = 25;
+
+    /** 属性名称最大长度（App 端添加属性输入同步为 25） */
+    private static final int ITEM_ATTR_NAME_MAX_LENGTH = 25;
+
+    /** 价格上限（App 端价格输入同步为 0~999999999） */
+    private static final BigDecimal ITEM_PRICE_MAX = new BigDecimal("999999999");
+
+    /** 数量上限（App 端数量输入同步为 1~999999） */
+    private static final int ITEM_QUANTITY_MAX = 999999;
+
+    /** 特殊描述最大长度（App 端输入框同步为 128） */
+    private static final int ITEM_SPECIAL_DESC_MAX_LENGTH = 128;
+
+    /** 密码最大长度（App 端输入框同步为 32） */
+    private static final int ITEM_PASSWORD_MAX_LENGTH = 32;
+
+    /** 证件号最大长度（App 端输入框同步为 24） */
+    private static final int ITEM_CERT_NO_MAX_LENGTH = 24;
+
+    /** 未知组件文本值最大长度（App 端兜底行输入同步为 42） */
+    private static final int ITEM_UNKNOWN_TEXT_MAX_LENGTH = 42;
 
     private final IUserStationBindService userStationBindService;
     private final IUserVirtualStationService userVirtualStationService;
@@ -70,6 +95,69 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR,
                     "物品名称最多" + ITEM_NAME_MAX_LENGTH + "个字");
         }
+    }
+
+    /**
+     * 物品内容限制校验：价格/数量/属性名/组件文本值，新增/编辑统一走此校验，
+     * 限制与 App 端输入框保持同步（超限抛业务异常）
+     */
+    private void validateItemContent(ItemInfoCreateVO createVO) {
+        if (createVO.getPrice() != null
+                && (createVO.getPrice().compareTo(BigDecimal.ZERO) < 0
+                        || createVO.getPrice().compareTo(ITEM_PRICE_MAX) > 0)) {
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR,
+                    "价格需在0~999999999之间");
+        }
+        if (createVO.getQuantity() != null) {
+            // 下限 1 由 App 输入保证；服务端容忍 0（存量部分销毁/清空库存的同步场景），
+            // 仅拒绝负数与超上限
+            if (createVO.getQuantity() < 0 || createVO.getQuantity() > ITEM_QUANTITY_MAX) {
+                throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR,
+                        "数量需在0~" + ITEM_QUANTITY_MAX + "之间");
+            }
+        }
+        if (createVO.getAttributes() != null) {
+            for (ElementAttributeVO attribute : createVO.getAttributes()) {
+                if (attribute != null && attribute.getName() != null
+                        && attribute.getName().length() > ITEM_ATTR_NAME_MAX_LENGTH) {
+                    throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR,
+                            "属性名称最多" + ITEM_ATTR_NAME_MAX_LENGTH + "个字");
+                }
+            }
+        }
+        if (createVO.getFields() != null) {
+            for (FieldElementVO field : createVO.getFields()) {
+                if (field == null || field.getContent() == null || field.getElement() == null) {
+                    continue;
+                }
+                String text = field.getContent().getText();
+                if (text == null || text.isEmpty()) {
+                    continue;
+                }
+                Integer max = fieldTextMaxLength(field.getElement());
+                if (max != null && text.length() > max) {
+                    throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR,
+                            "字段内容最多" + max + "个字");
+                }
+            }
+        }
+    }
+
+    /**
+     * 组件文本值长度上限：名称 25 / 特殊描述 128 / 密码 32 / 证件号 24 /
+     * 未知组件（MIP 注册表外）兜底文本 42；
+     * 其余组件（URL/富文本/日期/结构化等）不做文本长度限制
+     */
+    private Integer fieldTextMaxLength(int element) {
+        return switch (element) {
+            case 2 -> ITEM_NAME_MAX_LENGTH;
+            case 9 -> ITEM_SPECIAL_DESC_MAX_LENGTH;
+            case 17 -> ITEM_PASSWORD_MAX_LENGTH;
+            case 21 -> ITEM_CERT_NO_MAX_LENGTH;
+            default -> MipComponentRegistry.isKnown(element)
+                    ? null
+                    : ITEM_UNKNOWN_TEXT_MAX_LENGTH;
+        };
     }
 
     /**
@@ -172,6 +260,7 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
         validateItemName(createVO.getName());
+        validateItemContent(createVO);
         ItemInfo itemInfo = this.queryItemInfoByOriId(createVO.getUserId(), createVO.getOriId());
         if (ObjectUtil.isNotEmpty(itemInfo)) {
             // TODO 存在修改本地恢复风险
@@ -229,6 +318,8 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
         if (ObjectUtil.isEmpty(itemInfoExist)) {
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
+        // 内容限制校验：与 App 输入框同步（价格/数量/属性名/组件文本值）
+        validateItemContent(createVO);
         // 解析数据，生成物品
         ItemInfo itemInfo = FieldElementUtil.convertToJsonFields(createVO, new ItemInfo());
         itemInfo.setId(itemInfoExist.getId());
