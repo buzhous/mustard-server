@@ -60,7 +60,7 @@ public final class MipComponentRegistry {
         m.put(11, new Component(11, "属性组", "arrobj", SENS_PRIVATE, FORM_GENERAL));
         m.put(12, new Component(12, "图片", "arrurl", SENS_PRIVATE, FORM_GENERAL));
         m.put(13, new Component(13, "视频", "arrurl", SENS_PRIVATE, FORM_GENERAL));
-        m.put(14, new Component(14, "文图视附件", "arrurl", SENS_PRIVATE, FORM_GENERAL));
+        m.put(14, new Component(14, "图文", "arrurl", SENS_PRIVATE, FORM_GENERAL));
         m.put(15, new Component(15, "附件", "arrurl", SENS_PRIVATE, FORM_GENERAL));
         m.put(16, new Component(16, "电子书", "url", SENS_PRIVATE, FORM_GENERAL));
         m.put(17, new Component(17, "密码", "string", SENS_RESTRICTED, FORM_GENERAL));

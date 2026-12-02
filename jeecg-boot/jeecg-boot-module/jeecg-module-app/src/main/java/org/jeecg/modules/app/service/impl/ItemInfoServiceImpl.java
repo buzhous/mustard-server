@@ -67,6 +67,9 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
     /** 未知组件文本值最大长度（App 端兜底行输入同步为 42） */
     private static final int ITEM_UNKNOWN_TEXT_MAX_LENGTH = 42;
 
+    /** 图文（element 14）文本最大长度（App 端输入框同步为 500） */
+    private static final int ITEM_IMAGE_TEXT_MAX_LENGTH = 500;
+
     private final IUserStationBindService userStationBindService;
     private final IUserVirtualStationService userVirtualStationService;
     private final IUserStorageService userStorageService;
@@ -132,6 +135,13 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
                 }
                 String text = field.getContent().getText();
                 if (text == null || text.isEmpty()) {
+                    // 图文（element 14）：文本存于 content.value
+                    if (field.getElement() == 14
+                            && field.getContent().getValue() instanceof String valueText) {
+                        text = valueText;
+                    }
+                }
+                if (text == null || text.isEmpty()) {
                     continue;
                 }
                 Integer max = fieldTextMaxLength(field.getElement());
@@ -145,13 +155,14 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
 
     /**
      * 组件文本值长度上限：名称 25 / 特殊描述 128 / 密码 32 / 证件号 24 /
-     * 未知组件（MIP 注册表外）兜底文本 42；
+     * 图文（element 14）500 / 未知组件（MIP 注册表外）兜底文本 42；
      * 其余组件（URL/富文本/日期/结构化等）不做文本长度限制
      */
     private Integer fieldTextMaxLength(int element) {
         return switch (element) {
             case 2 -> ITEM_NAME_MAX_LENGTH;
             case 9 -> ITEM_SPECIAL_DESC_MAX_LENGTH;
+            case 14 -> ITEM_IMAGE_TEXT_MAX_LENGTH;
             case 17 -> ITEM_PASSWORD_MAX_LENGTH;
             case 21 -> ITEM_CERT_NO_MAX_LENGTH;
             default -> MipComponentRegistry.isKnown(element)

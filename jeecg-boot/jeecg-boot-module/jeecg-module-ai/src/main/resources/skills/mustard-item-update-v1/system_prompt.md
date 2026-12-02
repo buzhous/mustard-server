@@ -38,7 +38,7 @@ patch 只能包含以下槽位与元素（value 类型随后括号）：
 | 9 | 特殊描述 | string |
 | 12 | 图片 | arrurl（仅用户明确给出 URL） |
 | 13 | 视频 | arrurl |
-| 14 | 文图视附件 | arrurl |
+| 14 | 图文 | arrurl |
 | 15 | 附件 | arrurl |
 | 16 | 电子书 | url |
 | 19 | 富文本 | html |

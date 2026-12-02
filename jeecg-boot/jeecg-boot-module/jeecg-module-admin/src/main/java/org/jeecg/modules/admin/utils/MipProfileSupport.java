@@ -34,7 +34,7 @@ public final class MipProfileSupport {
             {7, "数量", "int", "private"}, {8, "描述", "string", "public"},
             {9, "特殊描述", "string", "private"}, {10, "标签组", "arrstr", "public"},
             {11, "属性组", "arrobj", "private"}, {12, "图片", "arrurl", "private"},
-            {13, "视频", "arrurl", "private"}, {14, "文图视附件", "arrurl", "private"},
+            {13, "视频", "arrurl", "private"}, {14, "图文", "arrurl", "private"},
             {15, "附件", "arrurl", "private"}, {16, "电子书", "url", "private"},
             {17, "密码", "string", "restricted"}, {18, "定位", "obj", "restricted"},
             {19, "富文本", "html", "private"}, {20, "3D模型", "url", "private"},

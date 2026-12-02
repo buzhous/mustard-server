@@ -41,7 +41,7 @@ fields[] 的 element 只能取以下值（value 类型随后括号）：
 | 9 | 特殊描述 | string |
 | 12 | 图片 | arrurl（URL 数组；仅当视觉描述中给出了可用图片 URL 时填） |
 | 13 | 视频 | arrurl |
-| 14 | 文图视附件 | arrurl |
+| 14 | 图文 | arrurl |
 | 15 | 附件 | arrurl |
 | 16 | 电子书 | url |
 | 19 | 富文本 | html |

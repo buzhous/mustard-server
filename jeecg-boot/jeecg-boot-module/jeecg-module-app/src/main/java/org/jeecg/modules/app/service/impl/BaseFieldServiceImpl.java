@@ -9,6 +9,8 @@ import org.jeecg.modules.app.entity.FieldElement;
 import org.jeecg.modules.app.mapper.FieldElementMapper;
 import org.jeecg.modules.app.service.IBaseFieldService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
@@ -23,7 +25,7 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
-public class BaseFieldServiceImpl implements IBaseFieldService {
+public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunner {
 
     public static final String PLATFORM_IOS = "ios";
     public static final String PLATFORM_ANDROID = "android";
@@ -196,6 +198,29 @@ public class BaseFieldServiceImpl implements IBaseFieldService {
         } catch (Exception e) {
             // Redis 异常不影响主流程：DB 已更新，下次读缓存缺失自动降级直查 DB 重建
             log.error("[fieldElement] 刷新缓存失败（DB 已更新，降级为下次读时重建）：{}", e.getMessage());
+        }
+    }
+
+    /**
+     * 启动对账：SQL 迁移直接改库不会走 saveElement 写路径，Redis 缓存（内容键+版本键
+     * TTL 365 天）仍持旧字典与旧版本，App 永远不会重拉（如 V3.9.7_16 element 14 改名「图文」）。
+     * 启动时比对 DB 与缓存字典，不一致则以 DB 为准刷新缓存并递增版本号触发 App 全量重拉；
+     * 一致则不动版本号。Redis 异常忽略——读路径有降级重建兜底
+     */
+    @Override
+    public void run(ApplicationArguments args) {
+        try {
+            List<FieldElement> dbElements = loadFromDb();
+            Object cached = null;
+            try {
+                cached = redisUtil.get(CACHE_KEY_ELEMENTS);
+            } catch (Exception ignored) {
+            }
+            if (cached == null || !JSON.toJSONString(dbElements).equals(cached.toString())) {
+                refreshCacheAndRenew();
+            }
+        } catch (Exception e) {
+            log.warn("[fieldElement] 启动对账失败（忽略，读路径有降级重建）：{}", e.getMessage());
         }
     }
 

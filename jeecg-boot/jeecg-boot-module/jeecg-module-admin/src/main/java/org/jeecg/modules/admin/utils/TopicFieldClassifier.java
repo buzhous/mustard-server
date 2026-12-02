@@ -13,7 +13,7 @@ import java.util.Set;
  * [{element(1-20), name, sort, isShow, attributes, content}]
  * <p>
  * 组件类型：1图标 2名称 3类别 4等级 5购入时间 6价格 7数量 8描述 9特殊描述 10标签组
- * 11属性组 12图片 13视频 14文图视附件 15附件 16电子书 17密码 18定位 19富文本 20 3D模型
+ * 11属性组 12图片 13视频 14图文 15附件 16电子书 17密码 18定位 19富文本 20 3D模型
  */
 public final class TopicFieldClassifier {
 
