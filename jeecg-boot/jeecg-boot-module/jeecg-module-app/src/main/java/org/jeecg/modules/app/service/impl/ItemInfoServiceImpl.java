@@ -39,6 +39,9 @@ import java.util.Map;
 @Service
 public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> implements IItemInfoService {
 
+    /** 物品名称最大长度（App 端输入框 maxLength 同步为 25） */
+    private static final int ITEM_NAME_MAX_LENGTH = 25;
+
     private final IUserStationBindService userStationBindService;
     private final IUserVirtualStationService userVirtualStationService;
     private final IUserStorageService userStorageService;
@@ -60,6 +63,14 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
     }
 
     private StatsEventService statsEventService;
+
+    /** 物品名称长度限制：新增/编辑/MIP identity 同步统一校验（超限抛业务异常） */
+    private void validateItemName(String name) {
+        if (name != null && name.length() > ITEM_NAME_MAX_LENGTH) {
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR,
+                    "物品名称最多" + ITEM_NAME_MAX_LENGTH + "个字");
+        }
+    }
 
     /**
      * 建档来源映射：operator "agent"（AI 建档）→ ai；"agent:{appKey尾4位}"（开放平台 MCP）→ mcp；其余 manual
@@ -160,6 +171,7 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
         if (ObjectUtil.isEmpty(createVO.getUserId()) || ObjectUtil.isEmpty(createVO.getOriId())) {
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
+        validateItemName(createVO.getName());
         ItemInfo itemInfo = this.queryItemInfoByOriId(createVO.getUserId(), createVO.getOriId());
         if (ObjectUtil.isNotEmpty(itemInfo)) {
             // TODO 存在修改本地恢复风险
@@ -226,6 +238,7 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
         itemInfo.setFields(MipWriteSupport.enrich(itemInfo.getFields()));
         MipWriteSupport.IdentitySync sync = MipWriteSupport.computeIdentitySync(itemInfo.getFields());
         if (sync.name() != null) {
+            validateItemName(sync.name());
             itemInfo.setName(sync.name());
         }
         if (sync.icon() != null) {
