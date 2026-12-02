@@ -21,7 +21,7 @@ public interface ItemSyncMapper extends BaseMapper<ItemSync> {
      * @param version 新版本号
      * @return 影响行数（0表示已销毁）
      */
-    @Update("UPDATE tbl_item_sync SET status = #{status}, version = #{version}, update_time = NOW() "
+    @Update("UPDATE tbl_item_sync SET status = #{status}, version = #{version}, update_time = NOW(3) "
             + "WHERE id = #{id} AND (status IS NULL OR status <> #{status})")
     int markDestroyedIfNot(@Param("id") Long id, @Param("status") Integer status, @Param("version") Integer version);
 
@@ -36,7 +36,7 @@ public interface ItemSyncMapper extends BaseMapper<ItemSync> {
      */
     @Update("UPDATE tbl_item_sync SET name = NULL, icon = NULL, quantity = 0, level = 0, "
             + "price = 0, description = NULL, sort = 0, fields = '[]', extend_data = NULL, "
-            + "attributes = NULL, tags = NULL, update_time = NOW() "
+            + "attributes = NULL, tags = NULL, update_time = NOW(3) "
             + "WHERE ori_id = #{oriId} AND user_id = #{userId} AND item_id = #{itemId} AND status = #{status}")
     int markPurgedIfDestroyed(@Param("oriId") String oriId, @Param("userId") String userId,
                               @Param("itemId") String itemId, @Param("status") Integer status);
