@@ -22,8 +22,14 @@ public class ElementContentVO implements Serializable {
     @Schema(description = "ID")
     private String id;
 
+    @Schema(description = "名称")
+    private String name;
+
     @Schema(description = "文本")
     private String text;
+
+    @Schema(description = "类型")
+    private String type;
 
     @Schema(description = "富文本")
     private String rich;
@@ -43,6 +49,12 @@ public class ElementContentVO implements Serializable {
     @Schema(description = "日期")
     private String date;
 
+    @Schema(description = "通用值")
+    private Object value;
+
+    @Schema(description = "排序")
+    private Integer sort;
+
     @Schema(description = "价格")
     private Double price;
 
@@ -55,31 +67,19 @@ public class ElementContentVO implements Serializable {
     @Schema(description = "多媒体组")
     private List<ElementMediaVO> medias;
 
-    @Schema(description = "作者")
-    private String author;
-
-    @Schema(description = "名称")
-    private String name;
+    @Schema(description = "附件组")
+    private List<ElementMediaVO> attachments;
 
     @Schema(description = "密码")
     private String password;
 
-    @Schema(description = "短名")
-    private String shortName;
-
     @Schema(description = "地址")
     private String address;
 
-    @Schema(description = "经度")
+    @Schema(description = "纬度")
     private String latitude;
 
-    @Schema(description = "维度")
+    @Schema(description = "经度")
     private String longitude;
-
-    @Schema(description = "值")
-    private Object value;
-
-    @Schema(description = "排序")
-    private Integer sort;
 
 }
