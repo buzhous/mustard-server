@@ -13,6 +13,9 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -84,16 +87,23 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
     }
 
     @Override
-    public long getVersion() {
-        Long version = readVersionQuietly();
-        if (version == null) {
-            // 缓存缺失（Redis 清空 / 首次部署）：以时间戳初始化，保证与任意历史版本都不相等，触发 App 全量拉取
-            version = System.currentTimeMillis();
-            try {
-                redisUtil.set(CACHE_KEY_VERSION, String.valueOf(version), CACHE_TTL_SECONDS);
-            } catch (Exception e) {
-                log.warn("[fieldElement] 版本初始化写缓存失败：{}", e.getMessage());
+    public String getVersion() {
+        // 版本 = 字典内容哈希（SHA-256 前 16 位）：内容不变则版本不变（端零流量）；
+        // Redis 丢失由内容即时重建（内容键+版本键一起恢复），不存在版本回退导致端永不更新
+        try {
+            Object cached = redisUtil.get(CACHE_KEY_VERSION);
+            if (cached != null && !cached.toString().isBlank()) {
+                return cached.toString();
             }
+        } catch (Exception e) {
+            log.warn("[fieldElement] 读版本缓存失败：{}", e.getMessage());
+        }
+        // 缓存缺失：getAllFields 内部已重建内容键，这里由同一份内容计算哈希恢复版本键
+        String version = computeContentVersion(getAllFields());
+        try {
+            redisUtil.set(CACHE_KEY_VERSION, version, CACHE_TTL_SECONDS);
+        } catch (Exception e) {
+            log.warn("[fieldElement] 版本重建写缓存失败：{}", e.getMessage());
         }
         return version;
     }
@@ -188,13 +198,13 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
     @Override
     public void refreshCacheAndRenew() {
         List<FieldElement> all = loadFromDb();
-        long nextVersion;
-        Long current = readVersionQuietly();
-        nextVersion = (current == null ? 0L : current) + 1;
+        // 版本 = 内容哈希：内容不变则版本不变（App 零拉取）；Redis 丢失后由内容重建，
+        // 版本一致（替代原 Redis 自增 int——清空重置会小于端本地版本，导致端永不更新）
+        String version = computeContentVersion(all);
         try {
             redisUtil.set(CACHE_KEY_ELEMENTS, JSON.toJSONString(all), CACHE_TTL_SECONDS);
-            redisUtil.set(CACHE_KEY_VERSION, String.valueOf(nextVersion), CACHE_TTL_SECONDS);
-            log.info("[fieldElement] 缓存已刷新，共 {} 条，版本 {}，TTL 续期 365 天", all.size(), nextVersion);
+            redisUtil.set(CACHE_KEY_VERSION, version, CACHE_TTL_SECONDS);
+            log.info("[fieldElement] 缓存已刷新，共 {} 条，版本 {}，TTL 续期 365 天", all.size(), version);
         } catch (Exception e) {
             // Redis 异常不影响主流程：DB 已更新，下次读缓存缺失自动降级直查 DB 重建
             log.error("[fieldElement] 刷新缓存失败（DB 已更新，降级为下次读时重建）：{}", e.getMessage());
@@ -204,8 +214,8 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
     /**
      * 启动对账：SQL 迁移直接改库不会走 saveElement 写路径，Redis 缓存（内容键+版本键
      * TTL 365 天）仍持旧字典与旧版本，App 永远不会重拉（如 V3.9.7_16 element 14 改名「图文」）。
-     * 启动时比对 DB 与缓存字典，不一致则以 DB 为准刷新缓存并递增版本号触发 App 全量重拉；
-     * 一致则不动版本号。Redis 异常忽略——读路径有降级重建兜底
+     * 启动时比对 DB 与缓存字典，不一致则以 DB 为准刷新缓存并更新版本（内容哈希）触发 App 全量重拉；
+     * 一致则不动版本。Redis 异常忽略——读路径有降级重建兜底
      */
     @Override
     public void run(ApplicationArguments args) {
@@ -240,16 +250,26 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
         }
     }
 
-    private Long readVersionQuietly() {
+    /**
+     * 字典内容哈希（SHA-256 前 16 位 hex）：
+     * 内容不变 → 版本不变（端比对相等零拉取）；内容变化 → 版必变化（碰撞概率可忽略）；
+     * 无状态可重建，Redis 丢失后由同一份内容恢复出相同版本
+     */
+    private String computeContentVersion(List<FieldElement> elements) {
         try {
-            Object cached = redisUtil.get(CACHE_KEY_VERSION);
-            if (cached != null) {
-                return Long.parseLong(cached.toString());
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(
+                    JSON.toJSONString(elements).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(32);
+            for (byte b : hash) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16))
+                        .append(Character.forDigit(b & 0xF, 16));
             }
-        } catch (Exception e) {
-            log.warn("[fieldElement] 读版本缓存失败：{}", e.getMessage());
+            return hex.substring(0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            // JVM 必带 SHA-256，理论不可达
+            throw new IllegalStateException("SHA-256 不可用", e);
         }
-        return null;
     }
 
     private int maxElement() {

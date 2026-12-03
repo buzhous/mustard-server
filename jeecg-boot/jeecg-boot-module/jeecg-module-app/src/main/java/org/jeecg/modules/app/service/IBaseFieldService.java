@@ -26,8 +26,8 @@ public interface IBaseFieldService {
     /** 单条详情 —— 抽屉编辑回填 */
     FieldElement getById(String id);
 
-    /** 当前字典版本号 —— App init 下发比对（两端共用，端标记调整同样版本 +1） */
-    long getVersion();
+    /** 当前字典版本（内容哈希，SHA-256 前 16 位）—— App init 下发比对（两端共用，内容不变则版本不变） */
+    String getVersion();
 
     /** 单字段有效性判断（启用即有效，不区分端）—— 主题保存校验、解析链路使用 */
     boolean isElementActive(Integer element);
