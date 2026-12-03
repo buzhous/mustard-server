@@ -215,6 +215,10 @@ public class AppOpenMcpController {
             String method = rpc.getString("method");
             Object id = rpc.get("id");
             JSONObject params = rpc.getJSONObject("params");
+            // Streamable HTTP 客户端（2025-03-26+）需要会话标识：initialize 时下发 Mcp-Session-Id
+            if ("initialize".equals(method)) {
+                response.setHeader("Mcp-Session-Id", UUID.randomUUID().toString());
+            }
             if (id == null) {
                 // 通知类消息不需要响应
                 writer.write("{}");
@@ -226,7 +230,7 @@ public class AppOpenMcpController {
             jsonRpcResponse.put("id", id);
             try {
                 jsonRpcResponse.put("result", switch (method) {
-                    case "initialize" -> handleInitialize();
+                    case "initialize" -> handleInitialize(params);
                     case "initialized", "notifications/initialized" -> Map.of();
                     case "ping" -> Map.of();
                     case "notifications/cancelled" -> Map.of();
@@ -251,9 +255,16 @@ public class AppOpenMcpController {
         writer.flush();
     }
 
-    private Map<String, Object> handleInitialize() {
+    /**
+     * 协议版本协商（2025-03-26 规范）：客户端声明版本受支持则原样返回，未传则默认 2024-11-05。
+     * Streamable HTTP 客户端（如 TRAE）请求更高版本时，返回旧版本会被部分客户端拒绝。
+     */
+    private Map<String, Object> handleInitialize(JSONObject params) {
+        String clientVersion = params == null ? null : params.getString("protocolVersion");
+        String version = clientVersion == null || clientVersion.isBlank()
+                ? "2024-11-05" : clientVersion;
         return Map.of(
-                "protocolVersion", "2024-11-05",
+                "protocolVersion", version,
                 "capabilities", Map.of("tools", Map.of()),
                 "serverInfo", Map.of("name", "mustard-mip-mcp", "version", "1.0.0"));
     }
