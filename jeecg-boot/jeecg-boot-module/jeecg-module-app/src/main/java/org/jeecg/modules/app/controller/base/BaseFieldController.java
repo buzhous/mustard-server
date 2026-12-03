@@ -48,9 +48,12 @@ public class BaseFieldController {
             item.put("element", f.getElement());
             item.put("name", f.getName());
             item.put("fieldKey", f.getFieldKey());
-            item.put("inputType", f.getInputType());
+            item.put("sensitivity", f.getSensitivity());
+            item.put("visible", f.getVisible());
             item.put("isRequired", f.getIsRequired());
             item.put("sort", f.getSort());
+            item.put("contentRule", f.getContentRule());
+            item.put("attributes", f.getAttributes());
             arr.add(item);
         }
         result.put("list", arr);

@@ -8,6 +8,8 @@ import org.jeecg.common.util.RedisUtil;
 import org.jeecg.modules.app.entity.FieldElement;
 import org.jeecg.modules.app.mapper.FieldElementMapper;
 import org.jeecg.modules.app.service.IBaseFieldService;
+import org.jeecg.modules.app.utils.FieldContentRuleValidator;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -43,8 +45,10 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
     private static final Set<Integer> REQUIRED_ELEMENTS = Set.of(1, 2, 3);
     /** 字段标识：英文驼峰 */
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9]*$");
-    /** 新增字段自动分配的起始编号 */
-    private static final int EXTENSION_ELEMENT_BASE = 35;
+    /** 新增字段自动分配的起始编号（组件定稿 27 个：1~22、27、29、30、32、33，23 起重新可用） */
+    private static final int EXTENSION_ELEMENT_BASE = 23;
+    /** sensitivity 合法词表（口径与 MipComponentRegistry 一致） */
+    private static final Set<String> SENSITIVITY_LEVELS = Set.of("public", "private", "restricted");
 
     @Autowired
     private FieldElementMapper fieldElementMapper;
@@ -126,12 +130,16 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
         if (StrUtil.isBlank(input.getFieldKey()) || !FIELD_KEY_PATTERN.matcher(input.getFieldKey().trim()).matches()) {
             throw new IllegalArgumentException("字段标识必须为英文驼峰（字母开头，仅含字母数字）");
         }
-        if (StrUtil.isBlank(input.getInputType())) {
-            throw new IllegalArgumentException("输入类型不能为空");
+        if (input.getSensitivity() != null && !SENSITIVITY_LEVELS.contains(input.getSensitivity().trim())) {
+            throw new IllegalArgumentException("敏感级仅支持 public / private / restricted");
         }
+        // 规则入表校验：content_rule 槽位/类型/约束键词表 + 数值范围，attributes 仅校验 JSON object（fail-fast）
+        FieldContentRuleValidator.validate(input.getElement(), input.getContentRule(), input.getAttributes());
         input.setName(input.getName().trim());
         input.setFieldKey(input.getFieldKey().trim());
-        input.setInputType(input.getInputType().trim());
+        if (input.getSensitivity() != null) {
+            input.setSensitivity(input.getSensitivity().trim());
+        }
 
         if (StrUtil.isBlank(input.getId())) {
             // 新增
@@ -152,6 +160,12 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
             lockRequiredThree(input);
             if (input.getStatus() == null) {
                 input.setStatus(1);
+            }
+            if (input.getSensitivity() == null) {
+                input.setSensitivity("private");
+            }
+            if (input.getVisible() == null) {
+                input.setVisible(1);
             }
             if (input.getSort() == null) {
                 input.setSort(input.getElement());
@@ -221,6 +235,15 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
     public void run(ApplicationArguments args) {
         try {
             List<FieldElement> dbElements = loadFromDb();
+            // 规则体检复用保存校验器：SQL 迁移直改库不经 saveElement，启动时全量复核 content_rule/attributes，
+            // 违规仅告警不阻断启动（读路径/写路径各自兜底）
+            for (FieldElement f : dbElements) {
+                try {
+                    FieldContentRuleValidator.validate(f.getElement(), f.getContentRule(), f.getAttributes());
+                } catch (IllegalArgumentException e) {
+                    log.error("[fieldElement] 启动对账发现组件 {} 规则违规：{}", f.getElement(), e.getMessage());
+                }
+            }
             Object cached = null;
             try {
                 cached = redisUtil.get(CACHE_KEY_ELEMENTS);
@@ -239,7 +262,10 @@ public class BaseFieldServiceImpl implements IBaseFieldService, ApplicationRunne
     private List<FieldElement> loadFromDb() {
         List<FieldElement> list = fieldElementMapper.selectList(
                 new QueryWrapper<FieldElement>().orderByAsc("sort").orderByAsc("element"));
-        return list == null ? Collections.emptyList() : list;
+        List<FieldElement> result = list == null ? Collections.emptyList() : list;
+        // 规则快照原子替换：MIP 视图/校验/内容提取等静态工具经 FieldRuleSnapshot 读表
+        FieldRuleSnapshot.refresh(result);
+        return result;
     }
 
     private void tryRebuildCacheQuietly(List<FieldElement> all) {

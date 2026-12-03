@@ -2,6 +2,7 @@ package org.jeecg.modules.app.aiport;
 
 import org.jeecg.modules.ai.port.AiAuthPort;
 import org.jeecg.modules.ai.port.AiFeedbackPort;
+import org.jeecg.modules.ai.port.FieldCatalogPort;
 import org.jeecg.modules.ai.port.ItemReadPort;
 import org.jeecg.modules.ai.port.ItemWritePort;
 import org.jeecg.modules.ai.port.ObservabilityPort;
@@ -9,6 +10,7 @@ import org.jeecg.modules.ai.port.TaxonomyPort;
 import org.jeecg.modules.ai.service.AiQueryCacheService;
 import org.jeecg.modules.app.mapper.AiFeedbackMapper;
 import org.jeecg.modules.app.service.AppOpenService;
+import org.jeecg.modules.app.service.IBaseFieldService;
 import org.jeecg.modules.app.service.IItemInfoService;
 import org.jeecg.modules.app.service.IItemSyncService;
 import org.jeecg.modules.app.service.ISystemCategoryService;
@@ -45,6 +47,7 @@ public class AiPortConfiguration {
     private final StatsEventService statsEventService;
     private final AiQueryCacheService queryCacheService;
     private final AiFeedbackMapper feedbackMapper;
+    private final IBaseFieldService baseFieldService;
 
     public AiPortConfiguration(AppOpenService appOpenService,
                                IItemInfoService itemInfoService,
@@ -60,7 +63,8 @@ public class AiPortConfiguration {
                                ItemSearchIndexService searchIndexService,
                                StatsEventService statsEventService,
                                AiQueryCacheService queryCacheService,
-                               AiFeedbackMapper feedbackMapper) {
+                               AiFeedbackMapper feedbackMapper,
+                               IBaseFieldService baseFieldService) {
         this.appOpenService = appOpenService;
         this.itemInfoService = itemInfoService;
         this.itemSyncService = itemSyncService;
@@ -76,6 +80,7 @@ public class AiPortConfiguration {
         this.statsEventService = statsEventService;
         this.queryCacheService = queryCacheService;
         this.feedbackMapper = feedbackMapper;
+        this.baseFieldService = baseFieldService;
     }
 
     @Bean
@@ -106,5 +111,11 @@ public class AiPortConfiguration {
     public AiFeedbackPort aiFeedbackPort() {
         // App 用户反馈写入 tbl_ai_feedback（source_type=1，uid+ref_content 去重合并）
         return new AiFeedbackPortImpl(feedbackMapper);
+    }
+
+    @Bean
+    public FieldCatalogPort aiFieldCatalogPort() {
+        // AI 组件槽位规则读取（tbl_field_element.content_rule，读缓存）
+        return new AiFieldCatalogPortImpl(baseFieldService);
     }
 }

@@ -2,15 +2,18 @@ package org.jeecg.modules.app.mip;
 
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
  * MIP v1 Profile 生成器（MIP 协议 3.3）
  * <p>
  * 由模板 fields 生成 Profile 文档：{schema_id, profile_version, item_form, topic_type, properties}。
- * properties 元素：{element, name, type, required, sensitivity}——sensitivity 由
+ * properties 元素：{element, name, slots, required, sensitivity}——slots 为槽位名数组
+ * （内容契约经 {@link FieldRuleSnapshot} 读表，valueType 已随规则入表移除）；sensitivity 由
  * {@link MipAttributesCodec#resolveSensitivity} 单点计算（注册表默认 + 证件 12 提级）。
  * <p>
  * topic_type 推导与 admin 侧 TopicFieldClassifier.classify 同源（模型型&gt;多媒体型&gt;扩展型&gt;基础型）；
@@ -52,7 +55,7 @@ public final class MipProfileBuilder {
         profile.put("item_form", deriveItemForm(elements));
         profile.put("topic_type", deriveTopicType(elements));
 
-        // properties：先装配元素与类型，sensitivity 二次填充（12 提级需先知全量 elements）
+        // properties：先装配元素与槽位契约，sensitivity 二次填充（12 提级需先知全量 elements）
         JSONArray properties = new JSONArray();
         for (int el : elements) {
             if (!MipComponentRegistry.isKnown(el)) {
@@ -61,7 +64,7 @@ public final class MipProfileBuilder {
             JSONObject p = new JSONObject(true);
             p.put("element", el);
             p.put("name", nameOf(fields, el));
-            p.put("type", MipComponentRegistry.valueType(el));
+            p.put("slots", new JSONArray(List.copyOf(FieldRuleSnapshot.slots(el).keySet())));
             p.put("required", el == 1 || el == 2 || el == 3);
             properties.add(p);
         }

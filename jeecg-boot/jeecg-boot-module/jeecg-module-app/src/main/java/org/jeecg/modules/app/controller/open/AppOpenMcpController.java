@@ -92,7 +92,7 @@ public class AppOpenMcpController {
                                     "type", "object",
                                     "properties", Map.of(
                                             "element", Map.of("type", "integer", "description", "组件编号，如 1=图标 2=名称(≤25字) 3=类别 6=价格(0~999999999) 7=数量(1~999999) 9=特殊描述(≤128字)，未知自定义字段文本≤42字"),
-                                            "value", Map.of("description", "组件值，类型随组件而定")),
+                                            "value", Map.of("description", "组件值，类型随组件 content_rule 槽位而定：单槽位组件为标量/数组，多槽位组件为 {槽位:值} 对象（如 29 品牌信息 {\"brand\":\"…\",\"model\":\"…\"}、18 定位 {\"latitude\",\"longitude\",\"address\"}）")),
                                     "required", List.of("element", "value"))),
                     "confidence", Map.of("type", "number", "description", "解析置信度 0-100，≥85 直接入库，否则草稿"),
                     "source", Map.of("type", "string", "description", "来源标识，如 ai-assistant"),
@@ -107,7 +107,7 @@ public class AppOpenMcpController {
                                     "type", "object",
                                     "properties", Map.of(
                                             "element", Map.of("type", "integer", "description", "组件编号，如 1=图标 2=名称(≤25字) 3=类别 6=价格(0~999999999) 7=数量(1~999999) 9=特殊描述(≤128字)，未知自定义字段文本≤42字"),
-                                            "value", Map.of("description", "组件值，类型随组件而定")),
+                                            "value", Map.of("description", "组件值，类型随组件 content_rule 槽位而定：单槽位组件为标量/数组，多槽位组件为 {槽位:值} 对象（如 29 品牌信息 {\"brand\":\"…\",\"model\":\"…\"}、18 定位 {\"latitude\",\"longitude\",\"address\"}）")),
                                     "required", List.of("element", "value"))),
                     "confidence", Map.of("type", "number", "description", "解析置信度 0-100，≥85 恢复正常态，<85 转草稿；不传保持原状态"),
                     "idempotencyKey", Map.of("type", "string", "description", "幂等键，重复调用返回首次结果")),

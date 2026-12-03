@@ -31,33 +31,7 @@
 
 ## 组件白名单（fields[] 可写元素）
 
-fields[] 的 element 只能取以下值（value 类型随后括号）：
-
-| element | 组件 | 类型 |
-|---|---|---|
-| 4 | 等级 | int（1-10） |
-| 5 | 购入时间 | date（yyyy-MM-dd） |
-| 6 | 价格 | number（元，纯数字） |
-| 9 | 特殊描述 | string |
-| 12 | 图片 | arrurl（URL 数组；仅当视觉描述中给出了可用图片 URL 时填） |
-| 13 | 视频 | arrurl |
-| 14 | 图文 | arrurl |
-| 15 | 附件 | arrurl |
-| 16 | 电子书 | url |
-| 19 | 富文本 | html |
-| 20 | 3D模型 | url |
-| 23 | 发行方/平台 | string（虚拟物品） |
-| 24 | 权益有效期 | daterange（[起,止]） |
-| 27 | 链上凭证 | obj |
-| 28 | 云端存放位置 | url |
-| 29 | 品牌/型号 | obj（如 {"brand":"…","model":"…"}） |
-| 30 | 序列号/SN | string |
-| 31 | 成色评级 | int（1-10，10 为全新） |
-| 32 | 保修信息 | obj |
-| 34 | 维护记录 | arrobj |
-
-**禁止写入 fields 的元素**：1 图标 / 2 名称 / 3 类别 / 7 数量 / 8 描述 / 10 标签组 / 11 属性组（已由顶层槽位表达，7 数量与「件数=行数」语义冲突）；
-**绝对红线（绝不落值）**：17 密码 / 18 定位 / 21 证件号 / 22 有效期范围 / 25 账号标识 / 26 兑换码 / 33 购买凭证——识别到相关信息时**不生成对应 field**，把「该字段请手动补录」类提示语放进 manualFill。
+{{COMPONENT_TABLE}}
 
 ## 槽位与产出
 
@@ -163,7 +137,7 @@ fields[] 的 element 只能取以下值（value 类型随后括号）：
 - `action=chat`：闲聊/解释/红线提示等非建档回合；`draft`/`clarify` 均为 null。
 - 空槽位输出 `{"value": "", "confidence": 0}`；tags / attributes / fields / manualFill 为数组，无则 `[]`；proposed 无提名时为 `{"category": null, "tags": []}` 或省略。
 - `draft.mock`：模拟虚构草稿标志，仅 mock 语义（{{MODE}}=mock 或用户明确要求模拟）时为 true，其余恒 false。
-- fields 元素的 value 类型必须符合组件白名单表（int/number 纯数字，date 用 yyyy-MM-dd，arrurl/arrstr 为字符串数组，obj 为对象）。
+- fields 元素的 value 形态必须符合组件白名单表（int/number 纯数字，date 用 yyyy-MM-dd，数组为字符串数组，对象为 {槽位:值}）；多槽位组件（如 14 图文 / 29 品牌信息）value 为对象；12 图片仅在视觉描述中给出可用图片 URL 时填。
 - 用户回答追问后：合并进 `{{DRAFT_STATE}}` 重新评估，该槽位 confidence 按回答明确度上调。
 
 ## 风格

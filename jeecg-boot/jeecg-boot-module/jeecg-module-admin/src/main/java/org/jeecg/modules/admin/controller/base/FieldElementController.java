@@ -35,20 +35,20 @@ public class FieldElementController {
     @Autowired
     private IBaseFieldService baseFieldService;
 
-    @Operation(summary = "字段字典分页列表（筛选组件编号/名称/输入类型/端标记/状态，按 sort 升序；读缓存）")
+    @Operation(summary = "字段字典分页列表（筛选组件编号/名称/敏感级/端标记/状态，按 sort 升序；读缓存）")
     @GetMapping(value = "/list")
     public Result<?> queryPageList(@RequestParam(name = "pageNo", defaultValue = "1") Integer pageNo,
                                    @RequestParam(name = "pageSize", defaultValue = "10") Integer pageSize,
                                    @RequestParam(name = "element", required = false) Integer element,
                                    @RequestParam(name = "name", required = false) String name,
-                                   @RequestParam(name = "inputType", required = false) String inputType,
+                                   @RequestParam(name = "sensitivity", required = false) String sensitivity,
                                    @RequestParam(name = "androidFlag", required = false) Integer androidFlag,
                                    @RequestParam(name = "iosFlag", required = false) Integer iosFlag,
                                    @RequestParam(name = "status", required = false) Integer status) {
         List<FieldElement> filtered = baseFieldService.getAllFields().stream()
                 .filter(f -> element == null || element.equals(f.getElement()))
                 .filter(f -> name == null || name.isBlank() || (f.getName() != null && f.getName().contains(name.trim())))
-                .filter(f -> inputType == null || inputType.isBlank() || inputType.equals(f.getInputType()))
+                .filter(f -> sensitivity == null || sensitivity.isBlank() || sensitivity.equals(f.getSensitivity()))
                 .filter(f -> androidFlag == null || androidFlag.equals(f.getAndroidFlag()))
                 .filter(f -> iosFlag == null || iosFlag.equals(f.getIosFlag()))
                 .filter(f -> status == null || status.equals(f.getStatus()))

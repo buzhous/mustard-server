@@ -49,6 +49,15 @@ public class ElementContentVO implements Serializable {
     @Schema(description = "日期")
     private String date;
 
+    @Schema(description = "日期范围（有效期范围组件 [start,end]）")
+    private List<String> daterange;
+
+    @Schema(description = "品牌（品牌信息组件）")
+    private String brand;
+
+    @Schema(description = "型号（品牌信息组件）")
+    private String model;
+
     @Schema(description = "通用值")
     private Object value;
 

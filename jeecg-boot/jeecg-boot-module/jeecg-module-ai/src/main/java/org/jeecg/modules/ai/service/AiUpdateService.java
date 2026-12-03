@@ -18,6 +18,7 @@ import org.jeecg.modules.ai.bean.enums.AiErrorEnum;
 import org.jeecg.modules.ai.bean.exception.AppException;
 import org.jeecg.modules.ai.bean.vo.ai.AiChatSendVO;
 import org.jeecg.modules.ai.catalog.AiComponentCatalog;
+import org.jeecg.modules.ai.catalog.AiComponentRules;
 import org.jeecg.modules.ai.entity.AiChatMessage;
 import org.jeecg.modules.ai.entity.AiChatSession;
 import org.jeecg.modules.ai.port.ItemReadPort;
@@ -34,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -52,8 +54,8 @@ import java.util.Set;
 @Service
 public class AiUpdateService {
 
-    /** 标签上限（MIP 校验 E-TAGS：≤3） */
-    private static final int MAX_TAGS = 3;
+    /** 标签上限（与规则入表 element 10 maxCount=5 对齐，MIP 校验 E-COUNT） */
+    private static final int MAX_TAGS = 5;
     /** 属性组上限 */
     private static final int MAX_ATTRIBUTES = 10;
     /** 名称长度上限（与建档契约一致） */
@@ -76,6 +78,8 @@ public class AiUpdateService {
     private final AiQueryService queryService;
     /** 确认执行时 patch → attributes 组装（与建档同一组装规则） */
     private final ItemTools itemTools;
+    /** 组件槽位规则（规则入表，valueType 已移除） */
+    private final AiComponentRules componentRules;
 
     private volatile String promptTemplate;
 
@@ -96,7 +100,8 @@ public class AiUpdateService {
                            AiGlobalSemaphore semaphore,
                            org.jeecg.modules.ai.config.TuningConfigService tuningConfigService,
                            AiQueryService queryService,
-                           ItemTools itemTools) {
+                           ItemTools itemTools,
+                           AiComponentRules componentRules) {
         this.sessionService = sessionService;
         this.messageService = messageService;
         this.taxonomyPort = taxonomyPort;
@@ -108,6 +113,7 @@ public class AiUpdateService {
         this.tuningConfigService = tuningConfigService;
         this.queryService = queryService;
         this.itemTools = itemTools;
+        this.componentRules = componentRules;
     }
 
     // ================================ 管线 ================================
@@ -162,6 +168,7 @@ public class AiUpdateService {
             sink.progress("parsing");
         }
         JSONObject intent = callStructured(updatePrompt()
+                .replace("{{COMPONENT_TABLE}}", componentRules.promptComponentTable())
                 .replace("{{HISTORY}}", recentHistory(uid, sessionId))
                 .replace("{{TODAY}}", DateUtil.today())
                 .replace("{{USER_TEXT}}", text), text);
@@ -584,7 +591,7 @@ public class AiUpdateService {
 
     /**
      * patch 白名单校验（编排器第二重防线）：
-     * fields 逐项 known + 非 restricted + 非顶层槽位 + valueType 宽松合法（违规丢弃，
+     * fields 逐项 known + 非 restricted + 非顶层槽位 + 槽位类型宽松合法（违规丢弃，
      * restricted 候选转 manualFill 提示）；顶层槽位 name/description/tags/attributes 规整。
      * 可执行字段全空时仍返回（仅含 manualFill），由调用方判定 executable 并兜底。
      */
@@ -671,19 +678,52 @@ public class AiUpdateService {
         return patch;
     }
 
-    /** fieldValue 宽松校验（与 AiAgentService.sanitizeFieldValue 同规则） */
+    /**
+     * fieldValue 宽松校验（槽位驱动，规则经 {@link AiComponentRules} 读表；
+     * 单槽位直接校验槽位值，多槽位对象逐槽位校验、标量容错归首槽位；非法返回 null 丢弃）
+     */
     private Object sanitizeFieldValue(int element, Object value) {
         if (value == null) {
             return null;
         }
-        String type = AiComponentCatalog.valueType(element);
-        switch (type == null ? "" : type) {
+        Map<String, AiComponentRules.Slot> slots = componentRules.slots(element);
+        if (slots.isEmpty()) {
+            String s = String.valueOf(value).trim();
+            return s.isEmpty() ? null : s; // 无规则宽松放行非空标量（旧 default 口径）
+        }
+        if (slots.size() == 1) {
+            return sanitizeSlotValue(slots.values().iterator().next(), value);
+        }
+        if (value instanceof JSONObject obj) {
+            JSONObject out = new JSONObject(true);
+            for (String key : obj.keySet()) {
+                AiComponentRules.Slot s = slots.get(key);
+                if (s == null) {
+                    continue;
+                }
+                Object v = sanitizeSlotValue(s, obj.get(key));
+                if (v != null) {
+                    out.put(key, v);
+                }
+            }
+            return out.isEmpty() ? null : out;
+        }
+        return sanitizeSlotValue(slots.values().iterator().next(), value);
+    }
+
+    /** 单槽位宽松校验（约束语义与原 valueType 口径一致，映射为槽位类型） */
+    private Object sanitizeSlotValue(AiComponentRules.Slot s, Object value) {
+        if (value == null) {
+            return null;
+        }
+        String type = s.type() == null ? "" : s.type();
+        switch (type) {
             case "int": {
                 if (value instanceof Number n) {
                     return n.intValue();
                 }
-                String s = String.valueOf(value).trim();
-                return StrUtil.isNumeric(s) ? Integer.valueOf(s) : null;
+                String sv = String.valueOf(value).trim();
+                return StrUtil.isNumeric(sv) ? Integer.valueOf(sv) : null;
             }
             case "number": {
                 if (value instanceof Number n) {
@@ -696,8 +736,8 @@ public class AiUpdateService {
                 }
             }
             case "date": {
-                String s = String.valueOf(value).trim();
-                return s.length() >= 8 ? s : null;
+                String sv = String.valueOf(value).trim();
+                return sv.length() >= 8 ? sv : null;
             }
             case "daterange": {
                 if (value instanceof JSONArray arr && arr.size() == 2) {
@@ -705,25 +745,25 @@ public class AiUpdateService {
                 }
                 return null;
             }
-            case "arrstr": {
-                return toStringArray(value, false);
-            }
-            case "arrurl": {
-                return toStringArray(value, true);
-            }
             case "url": {
-                String s = String.valueOf(value).trim();
-                return (s.startsWith("http://") || s.startsWith("https://")) ? s : null;
+                String sv = String.valueOf(value).trim();
+                return (sv.startsWith("http://") || sv.startsWith("https://")) ? sv : null;
             }
-            case "obj": {
+            case "array": {
+                if (s.isMediaItem()) {
+                    return toStringArray(value, true);
+                }
+                if (s.isStringItem()) {
+                    return toStringArray(value, false);
+                }
+                return value instanceof JSONArray ? value : null; // attribute 形态
+            }
+            case "object": {
                 return value instanceof JSONObject ? value : null;
             }
-            case "arrobj": {
-                return value instanceof JSONArray ? value : null;
-            }
             default: {
-                String s = String.valueOf(value).trim();
-                return s.isEmpty() ? null : s;
+                String sv = String.valueOf(value).trim();
+                return sv.isEmpty() ? null : sv;
             }
         }
     }

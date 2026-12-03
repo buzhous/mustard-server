@@ -2,6 +2,7 @@ package org.jeecg.modules.app.mip;
 
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
 
 /**
  * MIP v1 写路径增强（协议 10.3 缺陷③ / 11.1 时机二）
@@ -49,7 +50,19 @@ public final class MipWriteSupport {
                     if (element == null) {
                         continue;
                     }
-                    Object value = MipAttributesCodec.contentValue(element, f.getJSONObject("content"));
+                    // identity 四件套按槽位名直取（类别 3 为 {id,name} 多槽位，取 id 回退 name）；
+                    // 不走 contentValue（多槽位组件合并值为对象，identity 列需标量）
+                    JSONObject content = f.getJSONObject("content");
+                    if (content == null) {
+                        continue;
+                    }
+                    Object value = switch (element) {
+                        case 1 -> content.get(firstSlotName(element, "url"));
+                        case 2 -> content.get(firstSlotName(element, "text"));
+                        case 3 -> firstNonNull(content, "id", "name");
+                        case 4 -> content.get(firstSlotName(element, "value"));
+                        default -> null;
+                    };
                     if (value == null) {
                         continue;
                     }
@@ -77,5 +90,21 @@ public final class MipWriteSupport {
 
     /** identity 列同步结果（null=保留原列值） */
     public record IdentitySync(String name, String icon, String category, Integer level) {
+    }
+
+    /** 组件首槽位名（规则未配置时回退默认名） */
+    private static String firstSlotName(int element, String fallback) {
+        var slot = FieldRuleSnapshot.firstSlot(element);
+        return slot == null ? fallback : slot.name();
+    }
+
+    private static Object firstNonNull(JSONObject content, String... keys) {
+        for (String k : keys) {
+            Object v = content.get(k);
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
     }
 }

@@ -2,10 +2,12 @@ package org.jeecg.modules.app.mip;
 
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -55,13 +57,11 @@ public final class MipValidator {
                 errs.add("E-DUP|element " + el + " 重复");
                 continue;
             }
-            String type = MipComponentRegistry.valueType(el);
-            if (type == null) {
+            if (!MipComponentRegistry.isKnown(el)) {
                 errs.add("E-ELEM|" + el + " 非法组件");
                 continue;
             }
-            validateValue(errs, el, type, value);
-        }
+            validateValue(errs, el, value);        }
         // 实例级必填已放开（attributes 非必填项，组件缺失不阻断；名称/类别语义由调用方前置把关）
         // 冗余一致性：identity 与组件 1/2/3/4 对齐（E-SYNC 以组件值为准自动回写）
         // 组件编号：1=图标 2=名称（MipComponentRegistry 3.1）
@@ -120,7 +120,12 @@ public final class MipValidator {
 
     // ================================ 私有方法 ================================
 
-    private static void validateValue(List<String> errs, int el, String type, Object value) {
+    /**
+     * 组件值校验（槽位驱动，规则经 FieldRuleSnapshot 读表）：
+     * 单槽位组件直接校验槽位值；多槽位组件 value 为 {槽位名:值} 对象逐槽位校验，
+     * 标量容错按首槽位处理（与写路径 contentFor 一致）。
+     */
+    private static void validateValue(List<String> errs, int el, Object value) {
         // 为空不校验（组件值非必填项）：null/空串/空数组/空对象一律放行，仅对非空值做类型与格式约束
         if (value == null
                 || (value instanceof JSONArray arr && arr.isEmpty())
@@ -128,10 +133,41 @@ public final class MipValidator {
                 || (!(value instanceof JSONArray) && String.valueOf(value).trim().isEmpty())) {
             return;
         }
+        Map<String, FieldRuleSnapshot.SlotRule> slots = FieldRuleSnapshot.slots(el);
+        if (slots.isEmpty()) {
+            return; // 未配置规则的组件不校验
+        }
+        if (slots.size() == 1) {
+            validateSlotValue(errs, el, slots.values().iterator().next(), value);
+            return;
+        }
+        if (value instanceof JSONObject obj) {
+            for (String key : obj.keySet()) {
+                FieldRuleSnapshot.SlotRule s = slots.get(key);
+                if (s != null) {
+                    validateSlotValue(errs, el, s, obj.get(key));
+                }
+            }
+            return;
+        }
+        // 标量容错：按首槽位校验（写路径 contentFor 标量 → 首槽位）
+        validateSlotValue(errs, el, slots.values().iterator().next(), value);
+    }
+
+    /** 单槽位值校验：约束读规则（maxLength/min/max/maxCount/item），未配置约束沿用旧兜底口径 */
+    private static void validateSlotValue(List<String> errs, int el, FieldRuleSnapshot.SlotRule s, Object value) {
+        // 为空不校验（组件值非必填项）
+        if (value == null
+                || (value instanceof JSONArray arr && arr.isEmpty())
+                || (value instanceof JSONObject obj && obj.isEmpty())
+                || (!(value instanceof JSONArray) && String.valueOf(value).trim().isEmpty())) {
+            return;
+        }
         String v = String.valueOf(value).trim();
-        switch (type) {
-            case "string", "html" -> {
-                if (v.length() > 2000) {
+        switch (s.type() == null ? "" : s.type()) {
+            case "string" -> {
+                int max = s.maxLength() != null ? s.maxLength() : 2000;
+                if (v.length() > max) {
                     errs.add("E-LEN|" + el);
                 }
             }
@@ -142,40 +178,22 @@ public final class MipValidator {
                     errs.add("E-URL|" + el);
                 }
             }
-            case "arrurl" -> {
-                JSONArray arr = toJSONArray(value);
-                if (arr == null || arr.isEmpty()) {
-                    errs.add("E-EMPTY|" + el);
-                } else {
-                    for (Object u : arr) {
-                        String s = String.valueOf(u);
-                        if (!(s.startsWith("https://") || s.startsWith("http://"))) {
-                            errs.add("E-URL|" + el);
-                        }
-                    }
-                }
-            }
-            case "arrstr" -> {
-                JSONArray arr = toJSONArray(value);
-                if (el == 10 && arr != null && arr.size() > 3) {
-                    errs.add("E-TAGS|标签组超 3 个");
-                }
-            }
             case "int" -> {
-                if (el == 4 && (toInt(value) < 0 || toInt(value) > 3)) {
-                    errs.add("E-RANGE|等级越界");
-                }
-                if (el == 31 && (toInt(value) < 0 || toInt(value) > 10)) {
-                    errs.add("E-RANGE|成色评级越界");
+                int i = toInt(value);
+                if ((s.min() != null && i < s.min().intValue())
+                        || (s.max() != null && i > s.max().intValue())) {
+                    errs.add("E-RANGE|" + el);
                 }
             }
             case "number" -> {
-                if (el == 6 && toDouble(value) < 0) {
-                    errs.add("E-RANGE|价格非负");
+                double d = toDouble(value);
+                if ((s.min() != null && d < s.min().doubleValue())
+                        || (s.max() != null && d > s.max().doubleValue())) {
+                    errs.add("E-RANGE|" + el);
                 }
             }
             case "date" -> {
-                if (v.isEmpty() || v.length() > 32) {
+                if (v.length() > 32) {
                     errs.add("E-RANGE|" + el);
                 }
             }
@@ -186,13 +204,28 @@ public final class MipValidator {
                     errs.add("E-RANGE|" + el);
                 }
             }
-            case "obj" -> {
-                if (!(value instanceof JSONObject)) {
+            case "array" -> {
+                JSONArray arr = toJSONArray(value);
+                if (arr == null) {
                     errs.add("E-EMPTY|" + el);
+                    break;
+                }
+                if (s.maxCount() != null && arr.size() > s.maxCount()) {
+                    errs.add("E-COUNT|" + el);
+                }
+                if (s.isMediaItem()) {
+                    for (Object u : arr) {
+                        String url = u instanceof JSONObject o
+                                ? (o.getString("url") != null ? o.getString("url") : o.getString("path"))
+                                : String.valueOf(u);
+                        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
+                            errs.add("E-URL|" + el);
+                        }
+                    }
                 }
             }
-            case "arrobj" -> {
-                if (toJSONArray(value) == null) {
+            case "object" -> {
+                if (!(value instanceof JSONObject)) {
                     errs.add("E-EMPTY|" + el);
                 }
             }

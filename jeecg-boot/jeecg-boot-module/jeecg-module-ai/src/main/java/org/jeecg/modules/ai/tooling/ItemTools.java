@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jeecg.modules.ai.bean.dto.AiItemQuery;
 import org.jeecg.modules.ai.bean.dto.AiItemRow;
 import org.jeecg.modules.ai.catalog.AiComponentCatalog;
+import org.jeecg.modules.ai.catalog.AiComponentRules;
 import org.jeecg.modules.ai.port.ItemReadPort;
 import org.jeecg.modules.ai.port.ItemWritePort;
 import org.springframework.stereotype.Component;
@@ -27,8 +28,8 @@ import java.util.regex.Pattern;
 @Component
 public class ItemTools {
 
-    /** 标签上限（MIP 校验 E-TAGS：≤3） */
-    private static final int MAX_TAGS = 3;
+    /** 标签上限（与规则入表 element 10 maxCount=5 对齐，MIP 校验 E-COUNT） */
+    private static final int MAX_TAGS = 5;
     /** 属性组上限（element 11 属性组） */
     private static final int MAX_ATTRIBUTES = 10;
     /** attributes 总条目上限（防模型输出膨胀） */
@@ -42,10 +43,12 @@ public class ItemTools {
 
     private final ItemWritePort itemWritePort;
     private final ItemReadPort itemReadPort;
+    private final AiComponentRules componentRules;
 
-    public ItemTools(ItemWritePort itemWritePort, ItemReadPort itemReadPort) {
+    public ItemTools(ItemWritePort itemWritePort, ItemReadPort itemReadPort, AiComponentRules componentRules) {
         this.itemWritePort = itemWritePort;
         this.itemReadPort = itemReadPort;
+        this.componentRules = componentRules;
     }
 
     // ================================ 写路径 ================================
@@ -123,11 +126,11 @@ public class ItemTools {
                 if (value == null || (value instanceof String s && StrUtil.isBlank(s))) {
                     continue;
                 }
-                // 文本类组件（string/url/html）：LLM 误输出数字（如备注 value=0）时不落库，
+                // 文本类槽位（string/url）：LLM 误输出数字（如备注 value=0）时不落库，
                 // fastjson 会把数字转成 "0" 字符串污染字段，必须先做类型判断
-                String vt = AiComponentCatalog.valueType(element);
-                if (("string".equals(vt) || "url".equals(vt) || "html".equals(vt))
-                        && !(value instanceof String)) {
+                AiComponentRules.Slot slot = componentRules.firstSlot(element);
+                String st = slot == null ? null : slot.type();
+                if (("string".equals(st) || "url".equals(st)) && !(value instanceof String)) {
                     continue;
                 }
                 attributes.add(attr(element, value));

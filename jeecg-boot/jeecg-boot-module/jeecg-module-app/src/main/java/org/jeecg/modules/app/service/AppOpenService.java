@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.util.RedisUtil;
+import org.jeecg.modules.app.bean.enums.FieldSlotKeys;
 import org.jeecg.modules.app.bean.enums.SyncStatusEnum;
 import org.jeecg.modules.app.bean.vo.gift.ItemGiftReqVO;
 import org.jeecg.modules.app.bean.vo.gift.ItemGiftRspVO;
@@ -30,6 +31,7 @@ import org.jeecg.modules.app.mip.MipProfileBuilder;
 import org.jeecg.modules.app.mip.MipRedlineFilter;
 import org.jeecg.modules.app.mip.MipValidator;
 import org.jeecg.modules.app.mip.MipWriteSupport;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -788,54 +790,55 @@ public class AppOpenService {
     }
 
     /**
-     * MIP attributes value → fields content 对象（按 MipAttributesCodec.contentValue 的键优先级反推写入键）
+     * MIP attributes value → fields content 对象（槽位驱动，规则经 FieldRuleSnapshot 读表）：
+     * 单槽位组件写入首槽位（媒体槽位 url 数组包为 [{url}]，tags 纯字符串归一为 {name}）；
+     * 多槽位组件对象按槽位键写入，标量/数组容错归首槽位；未配置规则组件按 value 键兜底。
      */
     private JSONObject contentFor(int element, Object value) {
         JSONObject content = new JSONObject(true);
-        String type = MipComponentRegistry.valueType(element);
-        if (value instanceof JSONArray arr) {
-            switch (type == null ? "" : type) {
-                case "arrstr" -> {
-                    // 规范形态 [{name,...}]（ElementContentVO.tags 为对象数组）：纯字符串归一为 {name}
-                    JSONArray tagList = new JSONArray();
-                    for (Object t : arr) {
-                        tagList.add(t instanceof JSONObject o ? o
-                                : new JSONObject(true).fluentPut("name", String.valueOf(t)));
-                    }
-                    content.put("tags", tagList);
-                }
-                case "arrobj" -> content.put("attributes", arr);
-                case "arrurl" -> {
-                    JSONArray medias = new JSONArray();
-                    for (Object u : arr) {
-                        medias.add(new JSONObject(true).fluentPut("url", u));
-                    }
-                    content.put("medias", medias);
-                }
-                case "daterange" -> content.put("date", arr);
-                default -> content.put("value", value);
-            }
+        Map<String, FieldRuleSnapshot.SlotRule> slots = FieldRuleSnapshot.slots(element);
+        if (slots.isEmpty()) {
+            content.put("value", value);
+            return content;
+        }
+        if (slots.size() == 1) {
+            FieldRuleSnapshot.SlotRule s = slots.values().iterator().next();
+            content.put(s.name(), slotWriteValue(s, value));
             return content;
         }
         if (value instanceof JSONObject obj) {
-            if (element == 18) {
-                content.put("latitude", obj.get("lat"));
-                content.put("longitude", obj.get("lng"));
-                content.put("address", obj.get("address"));
-            } else {
-                content.put("value", obj);
+            for (String key : obj.keySet()) {
+                FieldRuleSnapshot.SlotRule s = slots.get(key);
+                if (s != null) {
+                    content.put(key, slotWriteValue(s, obj.get(key)));
+                }
             }
             return content;
         }
-        switch (type == null ? "" : type) {
-            case "html" -> content.put("rich", String.valueOf(value));
-            case "string" -> content.put("text", String.valueOf(value));
-            case "url" -> content.put("url", String.valueOf(value));
-            case "int" -> content.put(element == 4 ? "level" : "value", value);
-            case "number" -> content.put("price", value);
-            case "date", "daterange" -> content.put("date", String.valueOf(value));
-            default -> content.put("value", value);
-        }
+        FieldRuleSnapshot.SlotRule first = slots.values().iterator().next();
+        content.put(first.name(), slotWriteValue(first, value));
         return content;
+    }
+
+    /** 槽位写入值规整：媒体槽位 url 数组 → [{url}]；tags 纯字符串 → [{name}]；其余直写 */
+    private Object slotWriteValue(FieldRuleSnapshot.SlotRule s, Object value) {
+        if (value instanceof JSONArray arr && s.isMediaItem()) {
+            JSONArray medias = new JSONArray();
+            for (Object u : arr) {
+                String url = u instanceof JSONObject o ? o.getString("url") : String.valueOf(u);
+                medias.add(new JSONObject(true).fluentPut("url", url));
+            }
+            return medias;
+        }
+        if (value instanceof JSONArray arr && s.isStringItem() && FieldSlotKeys.TAGS.equals(s.name())) {
+            // tags 规范形态 [{name,...}]（ElementContentVO.tags 为对象数组）：纯字符串归一为 {name}
+            JSONArray tagList = new JSONArray();
+            for (Object t : arr) {
+                tagList.add(t instanceof JSONObject o ? o
+                        : new JSONObject(true).fluentPut("name", String.valueOf(t)));
+            }
+            return tagList;
+        }
+        return value;
     }
 }

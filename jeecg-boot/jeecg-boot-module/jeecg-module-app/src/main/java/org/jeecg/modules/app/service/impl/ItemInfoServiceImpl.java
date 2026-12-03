@@ -33,6 +33,7 @@ import org.jeecg.modules.app.service.IUserStorageService;
 import org.jeecg.modules.app.service.IUserVirtualStationService;
 import org.jeecg.modules.app.service.ItemSearchIndexService;
 import org.jeecg.modules.app.utils.FieldElementUtil;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -55,20 +56,8 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
     /** 数量上限（App 端数量输入同步为 1~999999） */
     private static final int ITEM_QUANTITY_MAX = 999999;
 
-    /** 特殊描述最大长度（App 端输入框同步为 128） */
-    private static final int ITEM_SPECIAL_DESC_MAX_LENGTH = 128;
-
-    /** 密码最大长度（App 端输入框同步为 32） */
-    private static final int ITEM_PASSWORD_MAX_LENGTH = 32;
-
-    /** 证件号最大长度（App 端输入框同步为 24） */
-    private static final int ITEM_CERT_NO_MAX_LENGTH = 24;
-
-    /** 未知组件文本值最大长度（App 端兜底行输入同步为 42） */
+    /** 未知组件文本值最大长度（App 端兜底行输入同步为 42；渲染行为非规则，留端内口径） */
     private static final int ITEM_UNKNOWN_TEXT_MAX_LENGTH = 42;
-
-    /** 图文（element 14）文本最大长度（App 端输入框同步为 500） */
-    private static final int ITEM_IMAGE_TEXT_MAX_LENGTH = 500;
 
     private final IUserStationBindService userStationBindService;
     private final IUserVirtualStationService userVirtualStationService;
@@ -102,7 +91,7 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
 
     /**
      * 物品内容限制校验：价格/数量/属性名/组件文本值，新增/编辑统一走此校验，
-     * 限制与 App 端输入框保持同步（超限抛业务异常）
+     * 限制经 FieldRuleSnapshot 读表（content_rule 为唯一数据源，超限抛业务异常）
      */
     private void validateItemContent(ItemInfoCreateVO createVO) {
         if (createVO.getPrice() != null
@@ -135,13 +124,6 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
                 }
                 String text = field.getContent().getText();
                 if (text == null || text.isEmpty()) {
-                    // 图文（element 14）：文本存于 content.value
-                    if (field.getElement() == 14
-                            && field.getContent().getValue() instanceof String valueText) {
-                        text = valueText;
-                    }
-                }
-                if (text == null || text.isEmpty()) {
                     continue;
                 }
                 Integer max = fieldTextMaxLength(field.getElement());
@@ -154,21 +136,17 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
     }
 
     /**
-     * 组件文本值长度上限：名称 25 / 特殊描述 128 / 密码 32 / 证件号 24 /
-     * 图文（element 14）500 / 未知组件（MIP 注册表外）兜底文本 42；
-     * 其余组件（URL/富文本/日期/结构化等）不做文本长度限制
+     * 组件文本值长度上限（规则驱动）：组件 text 槽位的规则 maxLength 即上限；
+     * 无 text 槽位的规则组件不做文本长度限制；未知组件（规则快照外，注册表外兜底）文本 42
      */
     private Integer fieldTextMaxLength(int element) {
-        return switch (element) {
-            case 2 -> ITEM_NAME_MAX_LENGTH;
-            case 9 -> ITEM_SPECIAL_DESC_MAX_LENGTH;
-            case 14 -> ITEM_IMAGE_TEXT_MAX_LENGTH;
-            case 17 -> ITEM_PASSWORD_MAX_LENGTH;
-            case 21 -> ITEM_CERT_NO_MAX_LENGTH;
-            default -> MipComponentRegistry.isKnown(element)
-                    ? null
-                    : ITEM_UNKNOWN_TEXT_MAX_LENGTH;
-        };
+        FieldRuleSnapshot.SlotRule slot = FieldRuleSnapshot.slots(element).get("text");
+        if (slot != null) {
+            return slot.maxLength();
+        }
+        return MipComponentRegistry.isKnown(element)
+                ? null
+                : ITEM_UNKNOWN_TEXT_MAX_LENGTH;
     }
 
     /**

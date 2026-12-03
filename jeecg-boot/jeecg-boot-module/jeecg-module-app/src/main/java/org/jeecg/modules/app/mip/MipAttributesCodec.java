@@ -3,6 +3,10 @@ package org.jeecg.modules.app.mip;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import org.jeecg.modules.app.bean.enums.FieldSlotKeys;
+import org.jeecg.modules.app.utils.FieldRuleSnapshot;
+
+import java.util.Map;
 
 /**
  * MIP v1 fields 原地升级编解码器（MIP 协议 10.3 最终方案 #1/#3）
@@ -112,45 +116,38 @@ public final class MipAttributesCodec {
     }
 
     /**
-     * 从 content 对象提取组件值（按组件类型的键优先级）。
+     * 从 content 对象提取组件值（槽位驱动，规则经 {@link FieldRuleSnapshot} 读表）：
+     * 单槽位组件返回槽位值（媒体槽位保持 MIP 值形态 = url 数组）；
+     * 多槽位组件返回 {槽位名: 槽位值} 对象；未配置规则的组件按旧口径 value/text 兜底。
      * 只读不改存储；提取结果用于 MIP 实例视图装配与校验。
      */
     public static Object contentValue(int element, JSONObject content) {
         if (content == null) {
             return null;
         }
-        String type = MipComponentRegistry.valueType(element);
-        if (type == null) {
+        Map<String, FieldRuleSnapshot.SlotRule> slots = FieldRuleSnapshot.slots(element);
+        if (slots.isEmpty()) {
             return firstNonNull(content, "value", "text");
         }
-        return switch (type) {
-            case "string" -> firstNonNull(content, "text", "name", "value", "password");
-            case "html" -> firstNonNull(content, "rich", "text");
-            case "url" -> firstNonNull(content, "url", "path", "value");
-            case "int" -> {
-                if (element == 3) {   // 类别 {id,name}：以 id 为准（identity 列存分类 id），无 id 回退 name
-                    yield firstNonNull(content, "id", "name", "value");
-                }
-                yield firstNonNull(content, element == 4 ? "level" : "value", "text");
+        if (slots.size() == 1) {
+            return slotViewValue(content, slots.values().iterator().next());
+        }
+        JSONObject merged = new JSONObject(true);
+        for (FieldRuleSnapshot.SlotRule s : slots.values()) {
+            Object v = slotViewValue(content, s);
+            if (v != null) {
+                merged.put(s.name(), v);
             }
-            case "number" -> firstNonNull(content, "price", "text");
-            case "date" -> firstNonNull(content, "date", "text");
-            case "daterange" -> firstNonNull(content, "date", "text", "value");
-            case "arrstr" -> content.get("tags");          // 标签组
-            case "arrobj" -> content.get("attributes");    // 属性组/维护记录
-            case "arrurl" -> mediasToUrls(content);        // 图片/视频/附件组
-            case "obj" -> {
-                if (element == 18) {                        // 定位 {lat,lng,address}
-                    JSONObject loc = new JSONObject();
-                    loc.put("lat", content.get("latitude"));
-                    loc.put("lng", content.get("longitude"));
-                    loc.put("address", content.get("address"));
-                    yield loc;
-                }
-                yield firstNonNull(content, "value", "text");
-            }
-            default -> firstNonNull(content, "value", "text");
-        };
+        }
+        return merged.isEmpty() ? null : merged;
+    }
+
+    /** 单槽位取值：媒体槽位（medias/attachments）摊平为 url 数组，其余槽位直出 */
+    private static Object slotViewValue(JSONObject content, FieldRuleSnapshot.SlotRule slot) {
+        if (FieldSlotKeys.MEDIAS.equals(slot.name()) || FieldSlotKeys.ATTACHMENTS.equals(slot.name())) {
+            return mediasToUrls(content.getJSONArray(slot.name()));
+        }
+        return content.get(slot.name());
     }
 
     /**
@@ -216,29 +213,22 @@ public final class MipAttributesCodec {
         return null;
     }
 
-    /** content.medias → url 数组；无 medias 时回退 path/url 标量包数组 */
-    private static JSONArray mediasToUrls(JSONObject content) {
-        JSONArray medias = content.getJSONArray("medias");
-        if (medias != null && !medias.isEmpty()) {
-            JSONArray urls = new JSONArray();
-            for (int i = 0; i < medias.size(); i++) {
-                JSONObject m = medias.getJSONObject(i);
-                if (m == null) {
-                    continue;
-                }
-                String url = m.getString("url") != null ? m.getString("url") : m.getString("path");
-                if (url != null) {
-                    urls.add(url);
-                }
+    /** 媒体槽位数组 [{url|path,...}] → url 数组（MIP 值形态） */
+    private static JSONArray mediasToUrls(JSONArray medias) {
+        if (medias == null || medias.isEmpty()) {
+            return null;
+        }
+        JSONArray urls = new JSONArray();
+        for (int i = 0; i < medias.size(); i++) {
+            JSONObject m = medias.getJSONObject(i);
+            if (m == null) {
+                continue;
             }
-            return urls;
+            String url = m.getString("url") != null ? m.getString("url") : m.getString("path");
+            if (url != null) {
+                urls.add(url);
+            }
         }
-        String single = content.getString("path") != null ? content.getString("path") : content.getString("url");
-        if (single != null) {
-            JSONArray urls = new JSONArray();
-            urls.add(single);
-            return urls;
-        }
-        return null;
+        return urls.isEmpty() ? null : urls;
     }
 }

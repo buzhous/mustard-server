@@ -14,6 +14,7 @@ import org.jeecg.modules.ai.bean.exception.AppException;
 import org.jeecg.modules.ai.bean.vo.ai.AiChatCreateVO;
 import org.jeecg.modules.ai.bean.vo.ai.AiChatSendVO;
 import org.jeecg.modules.ai.catalog.AiComponentCatalog;
+import org.jeecg.modules.ai.catalog.AiComponentRules;
 import org.jeecg.modules.ai.entity.AiChatMessage;
 import org.jeecg.modules.ai.entity.AiChatSession;
 import org.jeecg.modules.ai.port.TaxonomyPort;
@@ -29,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -53,8 +55,8 @@ public class AiAgentService {
     private static final int MAX_ASKS = 3;
     /** 单会话图片上限 */
     private static final int MAX_IMAGES = 3;
-    /** 标签上限（MIP 校验 E-TAGS：≤3） */
-    private static final int MAX_TAGS = 3;
+    /** 标签上限（与规则入表 element 10 maxCount=5 对齐，MIP 校验 E-COUNT） */
+    private static final int MAX_TAGS = 5;
     /** 单次创建件数上限 */
     private static final int MAX_QTY = 99;
     /** 模式：普通对话建档 */
@@ -83,6 +85,8 @@ public class AiAgentService {
     private final org.jeecg.modules.ai.adapter.AiGlobalSemaphore semaphore;
     /** 调优配置读路径（P4：DB enabled 提示词/参数优先于内置，异常降级内置） */
     private final org.jeecg.modules.ai.config.TuningConfigService tuningConfigService;
+    /** 组件槽位规则（规则入表，valueType 已移除） */
+    private final AiComponentRules componentRules;
 
     /** L2 conv 槽位等待上限（毫秒）：超时抛 QUEUE_TIMEOUT */
     private static final long CONV_WAIT_MS = 3000;
@@ -106,7 +110,8 @@ public class AiAgentService {
                           TaxonomyTools taxonomyTools,
                           ItemTools itemTools,
                           org.jeecg.modules.ai.adapter.AiGlobalSemaphore semaphore,
-                          org.jeecg.modules.ai.config.TuningConfigService tuningConfigService) {
+                          org.jeecg.modules.ai.config.TuningConfigService tuningConfigService,
+                          AiComponentRules componentRules) {
         this.sessionService = sessionService;
         this.messageService = messageService;
         this.taxonomyPort = taxonomyPort;
@@ -118,6 +123,7 @@ public class AiAgentService {
         this.itemTools = itemTools;
         this.semaphore = semaphore;
         this.tuningConfigService = tuningConfigService;
+        this.componentRules = componentRules;
     }
 
     /** 追问预算上限（P4 可经调优配置 agent.max_asks 下发，默认 3） */
@@ -217,6 +223,7 @@ public class AiAgentService {
         String history = recentHistory(uid, sessionId);
         String topicsJson = JSON.toJSONString(taxonomyPort.listTopics());
         String systemPrompt = prompt()
+                .replace("{{COMPONENT_TABLE}}", componentRules.promptComponentSection())
                 .replace("{{VISION_DESCRIPTION}}", StrUtil.blankToDefault(visionDesc, "（无视觉描述：无图片或口述模式）"))
                 .replace("{{HISTORY}}", history)
                 .replace("{{ASK_BUDGET}}", String.valueOf(askBudget))
@@ -438,7 +445,7 @@ public class AiAgentService {
      * P7 票据预填红线（代码级强制，不信任模型自觉）：金额/购买时间等 restricted 字段不预填——
      * fields[] 中 element 6 价格 / 5 购入时间 剥离，attributes[] 中金额/时间类名值对剥离，
      * 转 manualFill「请手动补录」提示（识别值仅作小票参考文本，不落任何字段）。
-     * LOCKED_RESTRICTED（17/18/21/22/25/26/33）由既有 sanitizeFields 兜底； restricted 语义详见 AiComponentCatalog。
+     * LOCKED_RESTRICTED（17/18/21/22/33）由既有 sanitizeFields 兜底； restricted 语义详见 AiComponentCatalog。
      */
     private void applyReceiptRedLine(JSONObject draft, JSONObject receipt) {
         java.util.LinkedHashSet<String> manualSet = new java.util.LinkedHashSet<>();
@@ -596,6 +603,7 @@ public class AiAgentService {
             String userText = StrUtil.blankToDefault(text, "（仅图片，无文字）");
             List<AiCategoryRef> categories = taxonomyPort.listUnifiedCategories(uid);
             String systemPrompt = prompt()
+                    .replace("{{COMPONENT_TABLE}}", componentRules.promptComponentSection())
                     .replace("{{VISION_DESCRIPTION}}", StrUtil.blankToDefault(visionDesc, "（无视觉描述：无图片或口述模式）"))
                     .replace("{{HISTORY}}", "（无历史）")
                     .replace("{{ASK_BUDGET}}", "0")
@@ -1071,18 +1079,52 @@ public class AiAgentService {
     }
 
     /** fieldValue 宽松校验（valueType 遵循 AiComponentCatalog；非法返回 null 丢弃） */
+    /**
+     * fieldValue 宽松校验（槽位驱动，规则经 {@link AiComponentRules} 读表；
+     * 单槽位直接校验槽位值，多槽位对象逐槽位校验、标量容错归首槽位；非法返回 null 丢弃）
+     */
     private Object sanitizeFieldValue(int element, Object value) {
         if (value == null) {
             return null;
         }
-        String type = AiComponentCatalog.valueType(element);
-        switch (type == null ? "" : type) {
+        Map<String, AiComponentRules.Slot> slots = componentRules.slots(element);
+        if (slots.isEmpty()) {
+            String s = String.valueOf(value).trim();
+            return s.isEmpty() ? null : s; // 无规则宽松放行非空标量（旧 default 口径）
+        }
+        if (slots.size() == 1) {
+            return sanitizeSlotValue(slots.values().iterator().next(), value);
+        }
+        if (value instanceof JSONObject obj) {
+            JSONObject out = new JSONObject(true);
+            for (String key : obj.keySet()) {
+                AiComponentRules.Slot s = slots.get(key);
+                if (s == null) {
+                    continue;
+                }
+                Object v = sanitizeSlotValue(s, obj.get(key));
+                if (v != null) {
+                    out.put(key, v);
+                }
+            }
+            return out.isEmpty() ? null : out;
+        }
+        return sanitizeSlotValue(slots.values().iterator().next(), value);
+    }
+
+    /** 单槽位宽松校验（约束语义与原 valueType 口径一致，映射为槽位类型） */
+    private Object sanitizeSlotValue(AiComponentRules.Slot s, Object value) {
+        if (value == null) {
+            return null;
+        }
+        String type = s.type() == null ? "" : s.type();
+        switch (type) {
             case "int": {
                 if (value instanceof Number n) {
                     return n.intValue();
                 }
-                String s = String.valueOf(value).trim();
-                return StrUtil.isNumeric(s) ? Integer.valueOf(s) : null;
+                String sv = String.valueOf(value).trim();
+                return StrUtil.isNumeric(sv) ? Integer.valueOf(sv) : null;
             }
             case "number": {
                 if (value instanceof Number n) {
@@ -1095,8 +1137,8 @@ public class AiAgentService {
                 }
             }
             case "date": {
-                String s = String.valueOf(value).trim();
-                return s.length() >= 8 ? s : null;
+                String sv = String.valueOf(value).trim();
+                return sv.length() >= 8 ? sv : null;
             }
             case "daterange": {
                 if (value instanceof JSONArray arr && arr.size() == 2) {
@@ -1104,26 +1146,26 @@ public class AiAgentService {
                 }
                 return null;
             }
-            case "arrstr": {
-                return toStringArray(value, false);
-            }
-            case "arrurl": {
-                return toStringArray(value, true);
-            }
             case "url": {
-                String s = String.valueOf(value).trim();
-                return (s.startsWith("http://") || s.startsWith("https://")) ? s : null;
+                String sv = String.valueOf(value).trim();
+                return (sv.startsWith("http://") || sv.startsWith("https://")) ? sv : null;
             }
-            case "obj": {
+            case "array": {
+                if (s.isMediaItem()) {
+                    return toStringArray(value, true);
+                }
+                if (s.isStringItem()) {
+                    return toStringArray(value, false);
+                }
+                return value instanceof JSONArray ? value : null; // attribute 形态
+            }
+            case "object": {
                 return value instanceof JSONObject ? value : null;
             }
-            case "arrobj": {
-                return value instanceof JSONArray ? value : null;
-            }
             default: {
-                // string / html：任意非空字符串
-                String s = String.valueOf(value).trim();
-                return s.isEmpty() ? null : s;
+                // string 等文本形态：任意非空字符串
+                String sv = String.valueOf(value).trim();
+                return sv.isEmpty() ? null : sv;
             }
         }
     }
