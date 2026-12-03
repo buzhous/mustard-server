@@ -171,6 +171,15 @@ public class AppOpenMcpController {
         try {
             String baseUrl = request.getScheme() + "://" + request.getServerName() + ":" + request.getServerPort();
             String messageEndpoint = baseUrl + request.getContextPath() + "/app/open/mcp/message?sessionId=" + clientId;
+            // 客户端未携带 appkey 请求头时（如 TRAE 的 SSE 连接不支持自定义 header），将鉴权用过的
+            // appkey 追加到下发的 message 端点 URL，保证后续 POST 与 SSE 连接同源同凭据
+            String appKey = request.getHeader("appkey");
+            if (cn.hutool.core.util.StrUtil.isEmpty(appKey)) {
+                appKey = request.getParameter("appkey");
+            }
+            if (cn.hutool.core.util.StrUtil.isNotEmpty(appKey)) {
+                messageEndpoint += "&appkey=" + appKey;
+            }
             emitter.send(SseEmitter.event().name("endpoint").data(messageEndpoint));
         } catch (IOException e) {
             log.error("[open-mcp] 发送 endpoint 事件失败", e);

@@ -63,9 +63,13 @@ public class OpenSignatureFilter implements Filter {
         boolean write = false;
         try {
             // ① 鉴权：appkey 请求头 → 启用凭据（行为与既有 checkAppKey 一致）
+            // 兼容兜底：部分 MCP 客户端（如 TRAE 的 SSE 连接）不支持自定义请求头，允许 URL 参数 appkey= 透传
             String appKey = request.getHeader("appkey");
             if (StrUtil.isEmpty(appKey)) {
-                resultCode = reject(response, path, method, clientIp, 401, "缺少 appkey 请求头");
+                appKey = request.getParameter("appkey");
+            }
+            if (StrUtil.isEmpty(appKey)) {
+                resultCode = reject(response, path, method, clientIp, 401, "缺少 appkey（请求头或 URL 参数）");
                 return;
             }
             credential = credentialService.getEnabledByAppKey(appKey);
