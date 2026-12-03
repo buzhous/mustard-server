@@ -169,15 +169,24 @@ public class AppOpenMcpController {
         emitter.onTimeout(() -> sseEmitters.remove(clientId));
         emitter.onError(e -> sseEmitters.remove(clientId));
         try {
-            String baseUrl = request.getScheme() + "://" + request.getServerName() + ":" + request.getServerPort();
-            String messageEndpoint = baseUrl + request.getContextPath() + "/app/open/mcp/message?sessionId=" + clientId;
-            // 客户端未携带 appkey 请求头时（如 TRAE 的 SSE 连接不支持自定义 header），将鉴权用过的
-            // appkey 追加到下发的 message 端点 URL，保证后续 POST 与 SSE 连接同源同凭据
+            // message 端点下发：优先用 X-Forwarded-Proto/Host 拼绝对地址（nginx TLS 终结场景，
+            // request.getScheme() 拿到的是 http:8100 等内部地址，客户端无法访问）；
+            // 无转发头时下发相对路径（MCP SSE 规范，客户端基于 SSE 连接 URL 解析）
+            String proto = request.getHeader("X-Forwarded-Proto");
+            String fwdHost = request.getHeader("X-Forwarded-Host");
+            String messageEndpoint;
+            if (StrUtil.isNotBlank(proto) && StrUtil.isNotBlank(fwdHost)) {
+                messageEndpoint = proto + "://" + fwdHost + request.getContextPath()
+                        + "/app/open/mcp/message?sessionId=" + clientId;
+            } else {
+                messageEndpoint = request.getContextPath() + "/app/open/mcp/message?sessionId=" + clientId;
+            }
+            // 客户端未携带 appkey 请求头时（部分 MCP 客户端不支持自定义 header），追加到下发端点
             String appKey = request.getHeader("appkey");
-            if (cn.hutool.core.util.StrUtil.isEmpty(appKey)) {
+            if (StrUtil.isEmpty(appKey)) {
                 appKey = request.getParameter("appkey");
             }
-            if (cn.hutool.core.util.StrUtil.isNotEmpty(appKey)) {
+            if (StrUtil.isNotEmpty(appKey)) {
                 messageEndpoint += "&appkey=" + appKey;
             }
             emitter.send(SseEmitter.event().name("endpoint").data(messageEndpoint));
@@ -191,7 +200,7 @@ public class AppOpenMcpController {
     @Operation(summary = "MCP Streamable HTTP 端点")
     @PostMapping(value = "/sse")
     public void ssePost(HttpServletRequest request, @RequestBody String body, HttpServletResponse response) throws IOException {
-        handleJsonRpcRequest(request, body, response);
+        dispatchJsonRpc(request, body, response, null, null);
     }
 
     @IgnoreAuth
@@ -202,56 +211,74 @@ public class AppOpenMcpController {
                               @RequestBody String body,
                               HttpServletResponse response) throws IOException {
         log.info("[open-mcp] 收到消息 sessionId={} body={}", sessionId, body);
-        handleJsonRpcRequest(request, body, response);
+        // 携带已注册 sessionId → MCP SSE 通路（响应经 SSE 流 message 事件下发）
+        // 无 sessionId 或会话已失效 → Streamable HTTP 通路（响应写 HTTP body）
+        SseEmitter emitter = sessionId == null ? null : sseEmitters.get(sessionId);
+        dispatchJsonRpc(request, body, response, emitter, sessionId);
     }
 
     // ================================ JSON-RPC 处理 ================================
 
-    private void handleJsonRpcRequest(HttpServletRequest request, String body, HttpServletResponse response) throws IOException {
+    private void dispatchJsonRpc(HttpServletRequest request, String body, HttpServletResponse response,
+                                 SseEmitter sseEmitter, String sessionId) throws IOException {
         response.setContentType("application/json;charset=UTF-8");
-        PrintWriter writer = response.getWriter();
+        String responseJson = null;
+        boolean notification = false;
         try {
             JSONObject rpc = JSON.parseObject(body);
             String method = rpc.getString("method");
             Object id = rpc.get("id");
             JSONObject params = rpc.getJSONObject("params");
             // Streamable HTTP 客户端（2025-03-26+）需要会话标识：initialize 时下发 Mcp-Session-Id
-            if ("initialize".equals(method)) {
+            // （SSE 通路的会话由 URL sessionId 标识，无需响应头）
+            if ("initialize".equals(method) && sseEmitter == null) {
                 response.setHeader("Mcp-Session-Id", UUID.randomUUID().toString());
             }
-            if (id == null) {
-                // 通知类消息不需要响应
-                writer.write("{}");
-                writer.flush();
-                return;
-            }
-            Map<String, Object> jsonRpcResponse = new LinkedHashMap<>();
-            jsonRpcResponse.put("jsonrpc", "2.0");
-            jsonRpcResponse.put("id", id);
-            try {
-                jsonRpcResponse.put("result", switch (method) {
-                    case "initialize" -> handleInitialize(params);
-                    case "initialized", "notifications/initialized" -> Map.of();
-                    case "ping" -> Map.of();
-                    case "notifications/cancelled" -> Map.of();
-                    case "tools/list" -> Map.of("tools", TOOLS);
-                    case "tools/call" -> handleToolsCall(request, params);
-                    default -> {
-                        if (method != null && method.startsWith("notifications/")) {
-                            yield Map.of();
+            notification = id == null;
+            if (!notification) {
+                Map<String, Object> jsonRpcResponse = new LinkedHashMap<>();
+                jsonRpcResponse.put("jsonrpc", "2.0");
+                jsonRpcResponse.put("id", id);
+                try {
+                    jsonRpcResponse.put("result", switch (method) {
+                        case "initialize" -> handleInitialize(params);
+                        case "initialized", "notifications/initialized" -> Map.of();
+                        case "ping" -> Map.of();
+                        case "notifications/cancelled" -> Map.of();
+                        case "tools/list" -> Map.of("tools", TOOLS);
+                        case "tools/call" -> handleToolsCall(request, params);
+                        default -> {
+                            if (method != null && method.startsWith("notifications/")) {
+                                yield Map.of();
+                            }
+                            yield errorResult(-32601, "method not found: " + method);
                         }
-                        yield errorResult(-32601, "method not found: " + method);
-                    }
-                });
-            } catch (Exception e) {
-                log.error("[open-mcp] 处理请求失败 method={}", method, e);
-                jsonRpcResponse.put("result", errorResult(-32603, e.getMessage() == null ? "internal error" : e.getMessage()));
+                    });
+                } catch (Exception e) {
+                    log.error("[open-mcp] 处理请求失败 method={}", method, e);
+                    jsonRpcResponse.put("result", errorResult(-32603, e.getMessage() == null ? "internal error" : e.getMessage()));
+                }
+                responseJson = JSON.toJSONString(jsonRpcResponse);
             }
-            writer.write(JSON.toJSONString(jsonRpcResponse));
         } catch (Exception e) {
             log.error("[open-mcp] 解析请求失败", e);
-            writer.write("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
+            responseJson = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}";
         }
+        if (sseEmitter != null) {
+            // MCP SSE 规范：POST 仅收 202 Accepted，JSON-RPC 响应经 SSE 流 message 事件下发
+            if (responseJson != null) {
+                try {
+                    sseEmitter.send(SseEmitter.event().name("message").data(responseJson));
+                } catch (IOException e) {
+                    log.error("[open-mcp] SSE 响应下发失败 sessionId={}", sessionId, e);
+                }
+            }
+            response.setStatus(HttpServletResponse.SC_ACCEPTED);
+            return;
+        }
+        // Streamable HTTP 通路：响应写 HTTP body
+        PrintWriter writer = response.getWriter();
+        writer.write(notification ? "{}" : responseJson);
         writer.flush();
     }
 
