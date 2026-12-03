@@ -20,7 +20,10 @@ import org.jeecg.modules.app.openapi.OpenScopeChecker;
 import org.jeecg.modules.app.openapi.OpenSignatureFilter;
 import org.jeecg.modules.app.service.AppOpenService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -36,7 +39,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 /**
  * 芥子开放平台 MCP Server（设计方案 5 章 / B2）
  * <p>
@@ -154,10 +160,17 @@ public class AppOpenMcpController {
     @Autowired
     private OpenAuditLogger auditLogger;
 
+    /** SSE 心跳调度器（daemon 线程，进程退出不阻塞）；防止反代 60s 读超时断开空闲 SSE 连接 */
+    private static final ScheduledExecutorService HEARTBEAT = Executors.newScheduledThreadPool(1, r -> {
+        Thread t = new Thread(r, "mcp-sse-heartbeat");
+        t.setDaemon(true);
+        return t;
+    });
+
     @IgnoreAuth
     @Operation(summary = "MCP SSE 连接端点")
     @GetMapping(value = "/sse", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter sse(HttpServletRequest request) {
+    public ResponseEntity<SseEmitter> sse(HttpServletRequest request) {
         // 鉴权已在 OpenSignatureFilter 完成（appkey 请求头）；未通过不会到达此处
         String clientId = UUID.randomUUID().toString();
         OpenAppCredential credential = credential(request);
@@ -165,9 +178,27 @@ public class AppOpenMcpController {
                 credential == null ? "-" : credential.getAppKey());
         SseEmitter emitter = new SseEmitter(0L);
         sseEmitters.put(clientId, emitter);
-        emitter.onCompletion(() -> sseEmitters.remove(clientId));
-        emitter.onTimeout(() -> sseEmitters.remove(clientId));
-        emitter.onError(e -> sseEmitters.remove(clientId));
+        // 心跳：SSE 建立后若持续无数据，nginx 默认 proxy_read_timeout(60s) 会断开上游连接
+        // （TRAE 实测表现为 SSE error: other side closed → 握手超时失败）；每 15s 发一行 SSE 注释保活
+        ScheduledFuture<?> heartbeat = HEARTBEAT.scheduleAtFixedRate(() -> {
+            try {
+                emitter.send(SseEmitter.event().comment("ping"));
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+        }, 15, 15, TimeUnit.SECONDS);
+        emitter.onCompletion(() -> {
+            heartbeat.cancel(false);
+            sseEmitters.remove(clientId);
+        });
+        emitter.onTimeout(() -> {
+            heartbeat.cancel(false);
+            sseEmitters.remove(clientId);
+        });
+        emitter.onError(e -> {
+            heartbeat.cancel(false);
+            sseEmitters.remove(clientId);
+        });
         try {
             // message 端点下发：优先用 X-Forwarded-Proto/Host 拼绝对地址（nginx TLS 终结场景，
             // request.getScheme() 拿到的是 http:8100 等内部地址，客户端无法访问）；
@@ -193,7 +224,12 @@ public class AppOpenMcpController {
         } catch (IOException e) {
             log.error("[open-mcp] 发送 endpoint 事件失败", e);
         }
-        return emitter;
+        // 响应头经 ResponseEntity 下发（Spring 异步处理会重置 response.setHeader 直接写入的头）：
+        // X-Accel-Buffering=no 明确禁用 nginx 响应缓冲（SSE 事件必须实时透传），no-cache 禁止中间层缓存
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Accel-Buffering", "no");
+        headers.set("Cache-Control", "no-cache");
+        return new ResponseEntity<>(emitter, headers, HttpStatus.OK);
     }
 
     @IgnoreAuth

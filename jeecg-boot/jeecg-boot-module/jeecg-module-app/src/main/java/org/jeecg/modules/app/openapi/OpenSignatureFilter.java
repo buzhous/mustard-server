@@ -55,6 +55,12 @@ public class OpenSignatureFilter implements Filter {
         HttpServletResponse response = (HttpServletResponse) servletResponse;
         String path = request.getRequestURI().substring(request.getContextPath().length());
         String method = request.getMethod();
+        // CORS preflight（OPTIONS）不带业务鉴权头，直接放行交给 Spring CORS 处理；
+        // 拦截会导致浏览器环境客户端（webview/extension host）的跨域 POST 因 preflight 失败而根本不发出
+        if ("OPTIONS".equalsIgnoreCase(method)) {
+            chain.doFilter(servletRequest, servletResponse);
+            return;
+        }
         String clientIp = resolveClientIp(request);
         long start = System.currentTimeMillis();
 
