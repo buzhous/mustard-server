@@ -42,8 +42,11 @@ public class AppSquareServiceImpl extends ServiceImpl<TopicMapper, Topic> implem
             queryWrapper.and(wrapper -> wrapper.like(Topic::getTopicDesc, searchKey)
                     .or().like(Topic::getTopicName, searchKey));
         }
+        // id 兜底保证分页排序稳定：create_time 同秒并列时 OFFSET 翻页
+        // 行序漂移会导致同一行跨页重复出现
         queryWrapper.orderByDesc(Topic::getIsHot)
-                .orderByAsc(Topic::getCreateTime);
+                .orderByAsc(Topic::getCreateTime)
+                .orderByAsc(Topic::getId);
 
         // 执行分页查询
         IPage<Topic> iPage = topicService.page(pageObj, queryWrapper);
