@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.jeecg.boot.starter.lock.annotation.JLock;
 import org.jeecg.modules.app.bean.enums.ExceptionEnum;
+import org.jeecg.modules.app.bean.enums.RuinsAuditStatusEnum;
 import org.jeecg.modules.app.bean.enums.RuinsStatusEnum;
 import org.jeecg.modules.app.bean.enums.SyncStatusEnum;
 import org.jeecg.modules.app.bean.exception.AppException;
@@ -29,6 +30,7 @@ import org.jeecg.modules.app.service.IItemRuinsService;
 import org.jeecg.modules.app.service.IItemSyncService;
 import org.jeecg.modules.app.service.IItemUserInventoryService;
 import org.jeecg.modules.app.service.IUserCouponService;
+import org.jeecg.modules.app.service.RuinsAuditService;
 import org.jeecg.modules.app.utils.FieldElementUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -58,12 +60,17 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
     @Autowired
     StatsEventService statsEventService;
 
+    @Autowired
+    RuinsAuditService ruinsAuditService;
+
     @Override
     public IPage<ItemRuinsListVO> queryNotPickupRuinsPage(Integer page, Integer size, String userId) {
         // 查询分页列表
         QueryWrapper<ItemRuins> queryWrapper = new QueryWrapper<>();
         // 获取未拾取
         queryWrapper.lambda().eq(ItemRuins::getStatus, RuinsStatusEnum.NOT_PICKUP.getCode());
+        // 仅审核通过（自动过审/人工过审）的记录对广场可见
+        queryWrapper.lambda().in(ItemRuins::getAuditStatus, RuinsAuditStatusEnum.PASSED_CODES);
         // 管理员指定拾取者的记录（pickup_user 非空）仅对被指定用户可见
         queryWrapper.lambda().and(w -> w.isNull(ItemRuins::getPickupUser)
                 .or().eq(ItemRuins::getPickupUser, "")
@@ -110,7 +117,13 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
         ItemRuins ruinExist = queryRuinByItemId(itemRuins.getItemId(), itemRuins.getOriId());
         if (ruinExist == null) {
             itemRuins.setStatus(RuinsStatusEnum.NOT_PICKUP.getCode());
-            return this.saveOrUpdate(itemRuins);
+            // 丢弃成功先入审核池(audit_status=0)：Redis 队列异步自动审核，通过前广场不可见
+            markPendingAudit(itemRuins);
+            boolean saved = this.saveOrUpdate(itemRuins);
+            if (saved) {
+                ruinsAuditService.enqueueAudit(itemRuins.getId());
+            }
+            return saved;
         } else {
             itemRuins.setStatus(RuinsStatusEnum.NOT_PICKUP.getCode());
             // 同一物品多次销毁丢入殷墟：未拾取记录累加库存数量
@@ -120,8 +133,23 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
                 int existQuantity = ruinExist.getQuantity() == null ? 0 : ruinExist.getQuantity();
                 itemRuins.setQuantity(existQuantity + itemRuins.getQuantity());
             }
-            return this.updateById(itemRuins);
+            // 重复丢弃内容可能变化：重置审核池并重新入队异步审核
+            markPendingAudit(itemRuins);
+            boolean updated = this.updateById(itemRuins);
+            if (updated) {
+                ruinsAuditService.enqueueAudit(itemRuins.getId());
+            }
+            return updated;
         }
+    }
+
+    /**
+     * 重置为审核池待审核状态（人工审核结论会被重新丢弃覆盖重审）
+     */
+    private void markPendingAudit(ItemRuins itemRuins) {
+        itemRuins.setAuditStatus(RuinsAuditStatusEnum.NOT_AUDITED.getCode());
+        itemRuins.setAuditHitWords(null);
+        itemRuins.setAuditTime(null);
     }
 
     @Override
@@ -131,6 +159,10 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
         ItemRuins ruins = queryRuinByRuinsId(runsId, itemId);
         if (ruins == null) {
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
+        }
+        // 仅审核通过（自动过审/人工过审）的记录可被拾取
+        if (!RuinsAuditStatusEnum.isPassed(ruins.getAuditStatus())) {
+            throw new AppException(ExceptionEnum.RUINS_NOT_AUDITED);
         }
 
         // a) 原子锁定一张可用殷墟拾取券（FOR UPDATE 行锁，事务内生效）

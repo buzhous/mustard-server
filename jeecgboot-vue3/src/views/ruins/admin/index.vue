@@ -13,6 +13,14 @@
                 <Icon icon="ant-design:user-add-outlined"></Icon>
                 批量指定拾取用户
               </a-menu-item>
+              <a-menu-item key="4" @click="batchAudit(true)">
+                <Icon icon="ant-design:check-circle-outlined"></Icon>
+                批量审核通过
+              </a-menu-item>
+              <a-menu-item key="5" @click="batchAudit(false)">
+                <Icon icon="ant-design:close-circle-outlined"></Icon>
+                批量审核拒绝
+              </a-menu-item>
               <a-menu-item key="3" @click="batchHandleDelete">
                 <Icon icon="ant-design:delete-outlined"></Icon>
                 批量删除
@@ -49,7 +57,7 @@
   import { BasicTable, TableAction } from '/@/components/Table';
   import { useListPage } from '/@/hooks/system/useListPage';
   import { useMessage } from '/@/hooks/web/useMessage';
-  import { list, deleteRuins, deleteBatch, offShelfBatch, assignPickupBatch } from '/@/api/ruins/ruinsAdminApi';
+  import { list, deleteRuins, deleteBatch, offShelfBatch, assignPickupBatch, auditBatch } from '/@/api/ruins/ruinsAdminApi';
   import { columns, searchFormSchema } from './data';
 
   const { createMessage, createConfirm } = useMessage();
@@ -62,7 +70,7 @@
       api: list,
       columns: columns,
       actionColumn: {
-        width: 120,
+        width: 150,
       },
       formConfig: {
         labelWidth: 90,
@@ -82,7 +90,7 @@
    * @param record
    */
   function getActions(record) {
-    return [
+    const actions = [
       {
         label: '删除',
         popConfirm: {
@@ -91,6 +99,56 @@
         },
       },
     ];
+    // 命中敏感词转人工审核(audit_status=2)的记录：显示通过/拒绝
+    if (record.auditStatus === 2) {
+      actions.unshift(
+        {
+          label: '通过',
+          popConfirm: {
+            title: '确认审核通过？通过后殷墟广场可见、可拾取',
+            confirm: handleAudit.bind(null, record, true),
+          },
+        },
+        {
+          label: '拒绝',
+          popConfirm: {
+            title: '确认审核拒绝？拒绝后物品不再展示',
+            confirm: handleAudit.bind(null, record, false),
+          },
+        },
+      );
+    }
+    return actions;
+  }
+
+  /**
+   * 单条审核（通过/拒绝）
+   */
+  async function handleAudit(record, pass) {
+    const res = await auditBatch({ ids: record.id, pass });
+    createMessage.success(res?.message || (pass ? '审核通过' : '审核拒绝'));
+    reload();
+  }
+
+  /**
+   * 批量审核（仅待人工审核 audit_status=2 可审核）
+   */
+  function batchAudit(pass) {
+    createConfirm({
+      iconType: 'warning',
+      title: pass ? '确认批量审核通过' : '确认批量审核拒绝',
+      content: pass
+        ? '通过后选中的物品（仅"待人工审核"状态生效）将在殷墟广场展示并可被拾取，是否继续？'
+        : '拒绝后选中的物品（仅"待人工审核"状态生效）将不再展示且不可拾取，是否继续？',
+      okText: '确认',
+      cancelText: '取消',
+      onOk: async () => {
+        const res = await auditBatch({ ids: selectedRowKeys.value, pass });
+        createMessage.success(res?.message || (pass ? '批量审核通过' : '批量审核拒绝'));
+        selectedRowKeys.value = [];
+        reload();
+      },
+    });
   }
 
   /**

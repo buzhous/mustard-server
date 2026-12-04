@@ -8,6 +8,8 @@ enum Api {
   deleteBatch = '/ruins/admin/deleteBatch',
   offShelfBatch = '/ruins/admin/offShelfBatch',
   assignPickupBatch = '/ruins/admin/assignPickupBatch',
+  auditBatch = '/ruins/admin/auditBatch',
+  auditPoolList = '/ruins/admin/auditPoolList',
 }
 
 /**
@@ -68,4 +70,20 @@ export const offShelfBatch = (params) => {
  */
 export const assignPickupBatch = (params) => {
   return defHttp.put({ url: Api.assignPickupBatch, data: params }, { joinParamsToUrl: true });
+};
+
+/**
+ * 批量审核（仅待人工审核 audit_status=2 可审核）
+ * @param params {ids, pass: boolean}
+ */
+export const auditBatch = (params) => {
+  return defHttp.put({ url: Api.auditBatch, data: params }, { joinParamsToUrl: true });
+};
+
+/**
+ * 人工审核池分页查询（未审核0 + 待人工审核2）
+ * @param params
+ */
+export const auditPoolList = (params) => {
+  return defHttp.get({ url: Api.auditPoolList, params });
 };

@@ -30,6 +30,7 @@ public enum ExceptionEnum {
     RUINS_PICKUP_COUPON_NOT_ENOUGH(10204, "拾取券不足，请先领取"),
     ITEM_VERSION_CONFLICT(10205, "物品版本冲突，请拉取最新后重试"),
     SYNC_RATE_LIMIT(10206, "同步过于频繁，请稍后重试"),
+    RUINS_NOT_AUDITED(10207, "该物品审核未通过，暂不可拾取"),
     // 赠送 10600-10700
     GIFT_NOT_EXIST(10600, "赠送记录不存在"),
     GIFT_CANCELLED(10601, "赠送已撤回"),

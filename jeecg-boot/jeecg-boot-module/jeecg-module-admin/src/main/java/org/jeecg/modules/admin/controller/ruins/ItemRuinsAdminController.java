@@ -138,6 +138,49 @@ public class ItemRuinsAdminController extends JeecgController<ItemRuinsAdmin, II
         return Result.ok(msg);
     }
 
+    @Operation(summary = "人工审核池分页查询（未审核0 + 命中敏感词待人工审核2）")
+    @GetMapping(value = "/auditPoolList")
+    public Result<?> auditPoolList(ItemRuinsAdmin itemRuins,
+                                   @RequestParam(name = "pageNo", defaultValue = "1") Integer pageNo,
+                                   @RequestParam(name = "pageSize", defaultValue = "10") Integer pageSize,
+                                   HttpServletRequest req) {
+        QueryWrapper<ItemRuinsAdmin> queryWrapper = QueryGenerator.initQueryWrapper(itemRuins, req.getParameterMap());
+        // 人工审核池：未审核(0) + 待人工审核(2)
+        queryWrapper.lambda().in(ItemRuinsAdmin::getAuditStatus,
+                RuinsAdminConstant.AUDIT_NOT_AUDITED, RuinsAdminConstant.AUDIT_MANUAL_PENDING);
+        queryWrapper.lambda().orderByDesc(ItemRuinsAdmin::getUpdateTime);
+        Page<ItemRuinsAdmin> page = new Page<>(pageNo, pageSize);
+        IPage<ItemRuinsAdmin> pageList = itemRuinsAdminService.page(page, queryWrapper);
+        fillPickupUserName(pageList.getRecords());
+        return Result.ok(pageList);
+    }
+
+    @Operation(summary = "批量审核（人工审核池内记录(审核状态0/2)可审核，通过→人工过审3，拒绝→审核拒绝4；自动审核以 CAS 落定，不会覆盖人工结论）")
+    @PutMapping(value = "/auditBatch")
+    public Result<?> auditBatch(@RequestParam(name = "ids") String ids,
+                                @RequestParam(name = "pass") boolean pass) {
+        List<String> idList = splitIds(ids);
+        if (idList.isEmpty()) {
+            return Result.error("请选择要审核的数据");
+        }
+        // 人工审核池内记录（未审核0/待人工审核2）可审核
+        int rows = itemRuinsAdminMapper.update(null, new LambdaUpdateWrapper<ItemRuinsAdmin>()
+                .in(ItemRuinsAdmin::getId, idList)
+                .in(ItemRuinsAdmin::getAuditStatus,
+                        RuinsAdminConstant.AUDIT_NOT_AUDITED, RuinsAdminConstant.AUDIT_MANUAL_PENDING)
+                .set(ItemRuinsAdmin::getAuditStatus,
+                        pass ? RuinsAdminConstant.AUDIT_MANUAL_PASS : RuinsAdminConstant.AUDIT_REJECTED)
+                .set(ItemRuinsAdmin::getAuditTime, new Date())
+                .set(ItemRuinsAdmin::getUpdateTime, new Date()));
+        int skipped = idList.size() - rows;
+        String action = pass ? "审核通过" : "审核拒绝";
+        String msg = "成功" + action + " " + rows + " 件";
+        if (skipped > 0) {
+            msg += "，" + skipped + " 件跳过（仅未审核/待人工审核的物品可审核）";
+        }
+        return Result.ok(msg);
+    }
+
     private List<String> splitIds(String ids) {
         if (!StringUtils.hasText(ids)) {
             return Collections.emptyList();

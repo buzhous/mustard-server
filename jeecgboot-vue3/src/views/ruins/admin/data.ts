@@ -13,6 +13,17 @@ export const RUINS_STATUS_OPTIONS = [
 
 export const ruinsStatusLabel = (value) => RUINS_STATUS_OPTIONS.find((item) => item.value == value)?.label || '未知';
 
+/** 审核状态（与后端 RuinsAuditStatusEnum 一致） */
+export const AUDIT_STATUS_OPTIONS = [
+  { label: '待审核', value: 0, color: 'default' },
+  { label: '自动过审', value: 1, color: 'green' },
+  { label: '待人工审核', value: 2, color: 'orange' },
+  { label: '人工过审', value: 3, color: 'green' },
+  { label: '审核拒绝', value: 4, color: 'red' },
+];
+
+export const auditStatusLabel = (value) => AUDIT_STATUS_OPTIONS.find((item) => item.value == value)?.label || '未知';
+
 export const columns: BasicColumn[] = [
   {
     title: '物品名称',
@@ -55,6 +66,22 @@ export const columns: BasicColumn[] = [
     },
   },
   {
+    title: '审核状态',
+    dataIndex: 'auditStatus',
+    width: 100,
+    customRender: ({ text }) => {
+      const option = AUDIT_STATUS_OPTIONS.find((item) => item.value == text);
+      return h(Tag, { color: option?.color || 'default' }, () => option?.label || '未知');
+    },
+  },
+  {
+    title: '命中敏感词',
+    dataIndex: 'auditHitWords',
+    width: 140,
+    ellipsis: true,
+    customRender: ({ text }) => text || '-',
+  },
+  {
     title: '指定拾取者',
     dataIndex: 'pickupUserName',
     width: 120,
@@ -88,6 +115,15 @@ export const searchFormSchema: FormSchema[] = [
     component: 'Select',
     componentProps: {
       options: RUINS_STATUS_OPTIONS.map(({ label, value }) => ({ label, value })),
+    },
+    colProps: { span: 6 },
+  },
+  {
+    field: 'auditStatus',
+    label: '审核状态',
+    component: 'Select',
+    componentProps: {
+      options: AUDIT_STATUS_OPTIONS.map(({ label, value }) => ({ label, value })),
     },
     colProps: { span: 6 },
   },

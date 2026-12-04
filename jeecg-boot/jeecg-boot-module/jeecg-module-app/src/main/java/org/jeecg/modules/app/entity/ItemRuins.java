@@ -82,6 +82,17 @@ public class ItemRuins implements Serializable {
     @Schema(description = "状态: 0待拾取，1已拾取，2收回，3充公，4已下架")
     private java.lang.Integer status;
 
+    @Schema(description = "审核状态: 0待审核 1自动过审 2待人工审核 3人工过审 4审核拒绝")
+    private java.lang.Integer auditStatus;
+
+    @Schema(description = "命中的敏感词（逗号分隔，截断500）")
+    private java.lang.String auditHitWords;
+
+    @JsonFormat(timezone = "GMT+8", pattern = "yyyy-MM-dd HH:mm:ss")
+    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @Schema(description = "审核时间")
+    private java.util.Date auditTime;
+
     @Schema(description = "组件列表")
     private java.lang.String fields;
 
