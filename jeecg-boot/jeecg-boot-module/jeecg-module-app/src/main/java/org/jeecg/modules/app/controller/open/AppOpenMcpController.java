@@ -184,7 +184,14 @@ public class AppOpenMcpController {
             try {
                 emitter.send(SseEmitter.event().comment("ping"));
             } catch (Exception e) {
-                emitter.completeWithError(e);
+                // 客户端已断开（Broken pipe 等）：静默清理。不用 completeWithError——
+                // 那会触发全局异常处理器往 text/event-stream 写 Result JSON，连锁刷告警堆栈
+                sseEmitters.remove(clientId);
+                try {
+                    emitter.complete();
+                } catch (Exception ignored) {
+                    // 连接已死，忽略
+                }
             }
         }, 15, 15, TimeUnit.SECONDS);
         emitter.onCompletion(() -> {
