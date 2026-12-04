@@ -124,9 +124,9 @@ public class AppAuthorizationController {
         return Result.OK(sanitize(openAppCredentialService.getOwnedByUser(currentUid(), credentialId)));
     }
 
-    @Operation(summary = "密钥调用记录（授权页透明视图：谁在何时读了/写了我的物品）")
+    @Operation(summary = "密钥调用记录（含读/写/失败统计，授权页透明视图：谁在何时读了/写了我的物品）")
     @GetMapping("/calls")
-    public Result<Page<OpenAuditLog>> calls(
+    public Result<Map<String, Object>> calls(
             @RequestParam(name = "credentialId") String credentialId,
             @RequestParam(name = "pageNo", required = false, defaultValue = "1") Integer pageNo,
             @RequestParam(name = "pageSize", required = false, defaultValue = "10") Integer pageSize) {
@@ -136,7 +136,26 @@ public class AppAuthorizationController {
                 new LambdaQueryWrapper<OpenAuditLog>()
                         .eq(OpenAuditLog::getAppKey, credential.getAppKey())
                         .orderByDesc(OpenAuditLog::getId));
-        return Result.OK(page);
+        long readCount = openAuditLogMapper.selectCount(
+                new LambdaQueryWrapper<OpenAuditLog>()
+                        .eq(OpenAuditLog::getAppKey, credential.getAppKey())
+                        .eq(OpenAuditLog::getAction, "read"));
+        long writeCount = openAuditLogMapper.selectCount(
+                new LambdaQueryWrapper<OpenAuditLog>()
+                        .eq(OpenAuditLog::getAppKey, credential.getAppKey())
+                        .eq(OpenAuditLog::getAction, "write"));
+        long failCount = openAuditLogMapper.selectCount(
+                new LambdaQueryWrapper<OpenAuditLog>()
+                        .eq(OpenAuditLog::getAppKey, credential.getAppKey())
+                        .and(w -> w.ne(OpenAuditLog::getResultCode, 200)
+                                .or().isNull(OpenAuditLog::getResultCode)));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("records", page.getRecords());
+        out.put("total", page.getTotal());
+        out.put("readCount", readCount);
+        out.put("writeCount", writeCount);
+        out.put("failCount", failCount);
+        return Result.OK(out);
     }
 
     @Operation(summary = "配置 Webhook 回调地址（事件推送 item.changed/item.flowed；secret 每次配置重新生成，仅本次返回）")
