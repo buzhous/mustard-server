@@ -203,7 +203,7 @@ jeecg:
     # AI 建档技能（mustard-item-filing-v1）模型配置：OPENAI 兼容协议，换模型只改此三行（§5.7）
     item-filing:
       base-url: https://api.deepseek.com
-      api-key: sk-45488601f5b749f89db5e92268b879f2
+      api-key: sk-1fe1fe97bae64bdebc2ab6cd58094b91
       # 基础模型：deepseek-flash（官方最新，支持图像理解；deepseek-chat/reasoner 将于 2026/07/24 弃用）
       chat-model: deepseek-flash
       # 思考模式开关（官方参数 thinking.type）：思考模式下 temperature 不生效，建档需确定性 JSON 输出 → disabled
@@ -375,7 +375,7 @@ jeecg:
       # OpenAI 兼容 base 地址（必填）
       base-url: https://api.deepseek.com
       # API Key（必填，留空则 AI 不可用）——生产环境用环境变量注入，勿明文入库
-      api-key: sk-45488601f5b749f89db5e92268b879f2
+      api-key:
       # 模型分层：deepseek-chat（非推理，轻任务）/ deepseek-v4-flash（推理型，复杂判断）
       chat-model: deepseek-chat
       reasoner-model: deepseek-v4-flash
