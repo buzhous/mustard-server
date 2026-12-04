@@ -378,11 +378,14 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         }
 
         boolean result = toRecycle ? itemRecycleService.dropToRecycle(itemSyncExist) : itemRuinsService.dropToRuins(itemSyncExist);
-        if (result) {
-            // MIP 流转账本：进入回收站（recycle）/ 丢入殷墟（ruins_drop），幂等键含同步记录与版本
-            appendDestroyLineage(itemSyncExist, newVersion, null,
-                    toRecycle ? MipEventType.RECYCLE : MipEventType.RUINS_DROP);
+        if (!result) {
+            // 入池失败必须回滚销毁：静默提交会造成物品已销毁却未入池（凭空消失），
+            // 客户端队列重试将报「已被销毁」永久失败——抛异常回滚后重试可恢复
+            throw new AppException(ExceptionEnum.SYSTEM_ERROR);
         }
+        // MIP 流转账本：进入回收站（recycle）/ 丢入殷墟（ruins_drop），幂等键含同步记录与版本
+        appendDestroyLineage(itemSyncExist, newVersion, null,
+                toRecycle ? MipEventType.RECYCLE : MipEventType.RUINS_DROP);
         // 物品档案删除：sync 墓碑只负责多端广播，info 档案行随删除一并出库
         // （回收站数据独立存 recycle 表不依赖 info；恢复由 save 链路重建 info）
         itemInfoService.removeById(itemSyncExist.getItemId());
@@ -414,10 +417,12 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         BeanUtil.copyProperties(itemSyncExist, destroyPart);
         destroyPart.setQuantity(destroyQuantity);
         boolean result = toRecycle ? itemRecycleService.dropToRecycle(destroyPart) : itemRuinsService.dropToRuins(destroyPart);
-        if (result) {
-            appendDestroyLineage(itemSyncExist, version, destroyQuantity,
-                    toRecycle ? MipEventType.RECYCLE : MipEventType.RUINS_DROP);
+        if (!result) {
+            // 同 destroyItemCompletely：入池失败回滚整体扣减，防止物品凭空消失
+            throw new AppException(ExceptionEnum.SYSTEM_ERROR);
         }
+        appendDestroyLineage(itemSyncExist, version, destroyQuantity,
+                toRecycle ? MipEventType.RECYCLE : MipEventType.RUINS_DROP);
         return result;
     }
 

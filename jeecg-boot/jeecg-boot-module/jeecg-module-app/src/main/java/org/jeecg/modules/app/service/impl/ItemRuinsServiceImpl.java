@@ -6,6 +6,7 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -125,17 +126,29 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
             }
             return saved;
         } else {
-            itemRuins.setStatus(RuinsStatusEnum.NOT_PICKUP.getCode());
-            // 同一物品多次销毁丢入殷墟：未拾取记录累加库存数量
-            if (ruinExist.getStatus() != null
-                    && ruinExist.getStatus() == RuinsStatusEnum.NOT_PICKUP.getCode()
-                    && itemRuins.getQuantity() != null) {
+            boolean wasPicked = ruinExist.getStatus() != null
+                    && ruinExist.getStatus() == RuinsStatusEnum.PICKUP.getCode();
+            // 同一物品多次销毁丢入殷墟：未拾取记录累加库存数量；
+            // 已拾取记录被重新丢弃：以本次丢弃数量重新投池（原拾取历史清零）
+            if (!wasPicked && itemRuins.getQuantity() != null) {
                 int existQuantity = ruinExist.getQuantity() == null ? 0 : ruinExist.getQuantity();
                 itemRuins.setQuantity(existQuantity + itemRuins.getQuantity());
             }
+            // 关键修复：更新必须锁定到已存在记录——BeanUtil 拷贝来的 id 是本次 sync 行 id，
+            // 拾取会重建 sync 行（新 id），按新 id 更新必然 0 行 → 返回 false →
+            // 物品已销毁却未入池（凭空消失），客户端重试即报「已被销毁」
+            itemRuins.setId(ruinExist.getId());
+            itemRuins.setStatus(RuinsStatusEnum.NOT_PICKUP.getCode());
             // 重复丢弃内容可能变化：重置审核池并重新入队异步审核
             markPendingAudit(itemRuins);
-            boolean updated = this.updateById(itemRuins);
+            // 已拾取→重新投池：拾取人/拾取时间需显式置 NULL（updateById 跳过 null 字段清不掉）
+            LambdaUpdateWrapper<ItemRuins> updateWrapper = new LambdaUpdateWrapper<ItemRuins>()
+                    .eq(ItemRuins::getId, ruinExist.getId());
+            if (wasPicked) {
+                updateWrapper.set(ItemRuins::getPickupUser, null)
+                        .set(ItemRuins::getPickupTime, null);
+            }
+            boolean updated = this.update(itemRuins, updateWrapper);
             if (updated) {
                 ruinsAuditService.enqueueAudit(itemRuins.getId());
             }
