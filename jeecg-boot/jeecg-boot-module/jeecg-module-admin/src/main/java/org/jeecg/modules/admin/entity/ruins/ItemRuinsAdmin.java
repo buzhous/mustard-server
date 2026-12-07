@@ -108,6 +108,12 @@ public class ItemRuinsAdmin implements Serializable {
     @Schema(description = "标签列表")
     private String tags;
 
+    @Schema(description = "丢入定位纬度（null=不参与附近检索）")
+    private java.math.BigDecimal latitude;
+
+    @Schema(description = "丢入定位经度（null=不参与附近检索）")
+    private java.math.BigDecimal longitude;
+
     @TableField(exist = false)
     @Schema(description = "指定拾取者昵称（列表展示用）")
     private String pickupUserName;

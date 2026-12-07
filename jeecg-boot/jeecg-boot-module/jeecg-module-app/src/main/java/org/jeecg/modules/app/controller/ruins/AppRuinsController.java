@@ -43,6 +43,23 @@ public class AppRuinsController {
         return Result.OK(ruinsIPage);
     }
 
+    @Operation(summary = "附近殷墟（按定位半径检索带定位的待拾取记录，距离升序）")
+    @GetMapping("/nearby")
+    public Result<IPage<ItemRuinsListVO>> nearby(
+            @RequestParam Double latitude,
+            @RequestParam Double longitude,
+            @RequestParam(defaultValue = "10") Double radiusKm,
+            @RequestParam(defaultValue = "1") Integer page,
+            @RequestParam(defaultValue = "20") Integer size) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        IPage<ItemRuinsListVO> ruinsIPage = itemRuinsService.nearbyRuinsPage(
+                latitude, longitude, radiusKm, page, size, loginUser.getId());
+        return Result.OK(ruinsIPage);
+    }
+
     @Operation(summary = "拾取（消耗一张殷墟拾取券，返回拾取者名下物品信息）")
     @GetMapping("/pickup")
     public Result<ItemSync> pickup(@RequestParam String itemId, @RequestParam String ruinsId) {

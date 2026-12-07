@@ -357,7 +357,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         // 库存已清零视为幂等完成；声明的销毁数量大于服务端库存（多端操作/历史扣减导致漂移）时
         // 按剩余库存收敛扣减。均避免同步队列重试时反复报“物品数量不足”卡死队列
         if (inventoryQuantity == 0) {
-            return destroyItemCompletely(itemSyncExist, syncVO.getVersion(), toRecycle);
+            return destroyItemCompletely(itemSyncExist, syncVO.getVersion(), toRecycle, syncVO.getLatitude(), syncVO.getLongitude());
         }
 
         if (destroyQuantity > inventoryQuantity) {
@@ -365,13 +365,14 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         }
 
         if (destroyQuantity >= inventoryQuantity) {
-            return destroyItemCompletely(itemSyncExist, syncVO.getVersion(), toRecycle);
+            return destroyItemCompletely(itemSyncExist, syncVO.getVersion(), toRecycle, syncVO.getLatitude(), syncVO.getLongitude());
         } else {
-            return destroyPartialQuantity(itemSyncExist, inventory, inventoryQuantity, destroyQuantity, syncVO.getVersion(), toRecycle);
+            return destroyPartialQuantity(itemSyncExist, inventory, inventoryQuantity, destroyQuantity, syncVO.getVersion(), toRecycle, syncVO.getLatitude(), syncVO.getLongitude());
         }
     }
 
-    private boolean destroyItemCompletely(ItemSync itemSyncExist, Integer version, boolean toRecycle) {
+    private boolean destroyItemCompletely(ItemSync itemSyncExist, Integer version, boolean toRecycle,
+                                          java.math.BigDecimal latitude, java.math.BigDecimal longitude) {
         // 服务端权威版本号：客户端未传时取库内 version+1 兜底，防止 markDestroyedIfNot 显式写 version=NULL 污染版本链
         Integer newVersion = ObjectUtil.defaultIfNull(version,
                 ObjectUtil.defaultIfNull(itemSyncExist.getVersion(), 1) + 1);
@@ -381,7 +382,8 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             throw new AppException(ExceptionEnum.ITEM_DESTROYED);
         }
 
-        boolean result = toRecycle ? itemRecycleService.dropToRecycle(itemSyncExist) : itemRuinsService.dropToRuins(itemSyncExist);
+        boolean result = toRecycle ? itemRecycleService.dropToRecycle(itemSyncExist)
+                : itemRuinsService.dropToRuins(itemSyncExist, latitude, longitude);
         if (!result) {
             // 入池失败必须回滚销毁：静默提交会造成物品已销毁却未入池（凭空消失），
             // 客户端队列重试将报「已被销毁」永久失败——抛异常回滚后重试可恢复
@@ -399,7 +401,8 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     }
 
     private boolean destroyPartialQuantity(ItemSync itemSyncExist, ItemUserInventory inventory,
-                                           int inventoryQuantity, int destroyQuantity, Integer version, boolean toRecycle) {
+                                           int inventoryQuantity, int destroyQuantity, Integer version, boolean toRecycle,
+                                           java.math.BigDecimal latitude, java.math.BigDecimal longitude) {
         // 条件原子扣减库存数量：quantity = quantity - ? WHERE id = ? AND quantity >= ?
         int rows = itemUserInventoryService.decreaseQuantityIfEnough(inventory.getId(), destroyQuantity);
         if (rows == 0) {
@@ -420,7 +423,8 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         ItemSync destroyPart = new ItemSync();
         BeanUtil.copyProperties(itemSyncExist, destroyPart);
         destroyPart.setQuantity(destroyQuantity);
-        boolean result = toRecycle ? itemRecycleService.dropToRecycle(destroyPart) : itemRuinsService.dropToRuins(destroyPart);
+        boolean result = toRecycle ? itemRecycleService.dropToRecycle(destroyPart)
+                : itemRuinsService.dropToRuins(destroyPart, latitude, longitude);
         if (!result) {
             // 同 destroyItemCompletely：入池失败回滚整体扣减，防止物品凭空消失
             throw new AppException(ExceptionEnum.SYSTEM_ERROR);

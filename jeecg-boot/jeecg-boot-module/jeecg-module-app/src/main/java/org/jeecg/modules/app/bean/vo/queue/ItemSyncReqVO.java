@@ -88,4 +88,10 @@ public class ItemSyncReqVO implements Serializable {
     @Schema(description = "同步操作：新增-add,更新-update,销毁-destroy")
     private String syncOps;
 
+    @Schema(description = "销毁丢入定位纬度（可选，仅 destroy 落殷墟时写入殷墟记录；未传不参与附近检索）")
+    private java.math.BigDecimal latitude;
+
+    @Schema(description = "销毁丢入定位经度（可选，仅 destroy 落殷墟时写入殷墟记录）")
+    private java.math.BigDecimal longitude;
+
 }

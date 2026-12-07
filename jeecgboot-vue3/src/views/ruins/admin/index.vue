@@ -99,6 +99,16 @@
         },
       },
     ];
+    // 待拾取（status=0）：可撤回（撤回后广场隐藏、不可拾取，与批量下架同口径）
+    if (record.status === 0) {
+      actions.unshift({
+        label: '撤回',
+        popConfirm: {
+          title: '确认撤回？撤回后物品从殷墟广场隐藏且不可拾取',
+          confirm: handleOffShelf.bind(null, record),
+        },
+      });
+    }
     // 命中敏感词转人工审核(audit_status=2)的记录：显示通过/拒绝
     if (record.auditStatus === 2) {
       actions.unshift(
@@ -127,6 +137,15 @@
   async function handleAudit(record, pass) {
     const res = await auditBatch({ ids: record.id, pass });
     createMessage.success(res?.message || (pass ? '审核通过' : '审核拒绝'));
+    reload();
+  }
+
+  /**
+   * 单条撤回（仅待拾取 status=0，与批量下架同接口）
+   */
+  async function handleOffShelf(record) {
+    const res = await offShelfBatch({ ids: record.id });
+    createMessage.success(res?.message || '撤回成功');
     reload();
   }
 

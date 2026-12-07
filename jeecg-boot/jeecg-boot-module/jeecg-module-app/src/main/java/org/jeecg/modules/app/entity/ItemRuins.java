@@ -105,5 +105,11 @@ public class ItemRuins implements Serializable {
     @Schema(description = "标签列表")
     private java.lang.String tags;
 
+    @Schema(description = "丢入定位纬度（null=不参与附近检索）")
+    private java.math.BigDecimal latitude;
+
+    @Schema(description = "丢入定位经度（null=不参与附近检索）")
+    private java.math.BigDecimal longitude;
+
 
 }

@@ -62,4 +62,13 @@ public class ItemRuinsListVO implements Serializable {
     @Schema(description = "删除时间（回收站用）")
     private Date createTime;
 
+    @Schema(description = "与查询点距离（米，仅附近检索返回；推荐列表为 null）")
+    private Long distanceM;
+
+    @Schema(description = "丢入定位纬度（null=无定位）")
+    private java.math.BigDecimal latitude;
+
+    @Schema(description = "丢入定位经度")
+    private java.math.BigDecimal longitude;
+
 }

@@ -81,17 +81,64 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
         // 转换分页数据到IPage<ItemRuinsListVO>（tags为JSON字符串，需通过FieldElementUtil解析为List）
         IPage<ItemRuinsListVO> iPageVO = new Page<>(ruinsPage.getCurrent(), ruinsPage.getSize(), ruinsPage.getTotal());
         List<ItemRuinsListVO> voList = ruinsPage.getRecords().stream()
-                .map(r -> {
-                    ItemRuinsListVO vo = FieldElementUtil.convertObject(r, new ItemRuinsListVO());
-                    // 殷墟记录主键，app 拾取入参 ruinsId
-                    vo.setRuinsId(String.valueOf(r.getId()));
-                    // 实体字段为 categoryId，VO 为 category，名称不一致需手动映射
-                    vo.setCategory(r.getCategoryId());
-                    return vo;
-                })
+                .map(r -> toRuinsVO(r, null))
                 .collect(Collectors.toList());
         iPageVO.setRecords(voList);
         return iPageVO;
+    }
+
+    @Override
+    public IPage<ItemRuinsListVO> nearbyRuinsPage(double latitude, double longitude, double radiusKm,
+                                                  Integer page, Integer size, String userId) {
+        // 与广场推荐同口径的可见范围，仅多限带定位记录（latitude IS NOT NULL）
+        QueryWrapper<ItemRuins> queryWrapper = new QueryWrapper<>();
+        queryWrapper.lambda().eq(ItemRuins::getStatus, RuinsStatusEnum.NOT_PICKUP.getCode());
+        queryWrapper.lambda().in(ItemRuins::getAuditStatus, RuinsAuditStatusEnum.PASSED_CODES);
+        queryWrapper.lambda().and(w -> w.isNull(ItemRuins::getPickupUser)
+                .or().eq(ItemRuins::getPickupUser, "")
+                .or().eq(ItemRuins::getPickupUser, userId));
+        queryWrapper.lambda().isNotNull(ItemRuins::getLatitude).isNotNull(ItemRuins::getLongitude);
+        // 广场记录量级小：内存 Haversine 过滤排序分页，无需空间索引
+        List<ItemRuins> ruins = this.baseMapper.selectList(queryWrapper);
+        double maxDistanceM = radiusKm * 1000.0;
+        List<ItemRuinsListVO> matched = new java.util.ArrayList<>();
+        for (ItemRuins r : ruins) {
+            long distanceM = haversineM(latitude, longitude,
+                    r.getLatitude().doubleValue(), r.getLongitude().doubleValue());
+            if (distanceM <= maxDistanceM) {
+                matched.add(toRuinsVO(r, distanceM));
+            }
+        }
+        matched.sort(java.util.Comparator.comparingLong(ItemRuinsListVO::getDistanceM));
+
+        IPage<ItemRuinsListVO> result = new Page<>(page, size, matched.size());
+        int from = Math.min(Math.max(0, page - 1) * size, matched.size());
+        int to = Math.min(from + size, matched.size());
+        result.setRecords(new java.util.ArrayList<>(matched.subList(from, to)));
+        return result;
+    }
+
+    /** 殷墟列表 VO 装配（tags 为 JSON 字符串，需通过 FieldElementUtil 解析为 List） */
+    private ItemRuinsListVO toRuinsVO(ItemRuins r, Long distanceM) {
+        ItemRuinsListVO vo = FieldElementUtil.convertObject(r, new ItemRuinsListVO());
+        // 殷墟记录主键，app 拾取入参 ruinsId
+        vo.setRuinsId(String.valueOf(r.getId()));
+        // 实体字段为 categoryId，VO 为 category，名称不一致需手动映射
+        vo.setCategory(r.getCategoryId());
+        vo.setDistanceM(distanceM);
+        vo.setLatitude(r.getLatitude());
+        vo.setLongitude(r.getLongitude());
+        return vo;
+    }
+
+    /** Haversine 球面距离（米） */
+    private long haversineM(double lat1, double lon1, double lat2, double lon2) {
+        double rad = Math.PI / 180.0;
+        double dLat = (lat2 - lat1) * rad;
+        double dLon = (lon2 - lon1) * rad;
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return Math.round(6371000.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
     }
 
     @Override
@@ -113,8 +160,11 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
     }
 
     @Override
-    public boolean dropToRuins(ItemSync itemSync) {
+    public boolean dropToRuins(ItemSync itemSync, java.math.BigDecimal latitude, java.math.BigDecimal longitude) {
         ItemRuins itemRuins = BeanUtil.copyProperties(itemSync, ItemRuins.class);
+        // 丢入定位：App 销毁时上报（官方上架走独立链路），null=不参与「附近」检索
+        itemRuins.setLatitude(latitude);
+        itemRuins.setLongitude(longitude);
         ItemRuins ruinExist = queryRuinByItemId(itemRuins.getItemId(), itemRuins.getOriId());
         if (ruinExist == null) {
             itemRuins.setStatus(RuinsStatusEnum.NOT_PICKUP.getCode());
