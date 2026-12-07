@@ -104,10 +104,16 @@ public class AppStorageInController {
 
     // ==================== 发运（赠送领取后快递寄送） ====================
 
-    @Operation(summary = "接收方确认落仓信息并触发快递下单")
+    @Operation(summary = "接收方确认落仓信息并触发快递下单（非赠送单）")
     @PostMapping("/move/receiverConfirm")
     public Result<ItemStorageIn> moveReceiverConfirm(@RequestBody MoveReceiverConfirmReqVO reqVO) {
         return Result.OK(itemStorageInService.moveReceiverConfirm(AppAuthUtil.getUserInfo().getId(), reqVO));
+    }
+
+    @Operation(summary = "联系快递（赠送发运单手动下单 30→31）")
+    @PostMapping("/move/arrangeDelivery")
+    public Result<ItemStorageIn> arrangeDelivery(@RequestBody MoveReceiverConfirmReqVO reqVO) {
+        return Result.OK(itemStorageInService.arrangeDelivery(AppAuthUtil.getUserInfo().getId(), reqVO));
     }
 
     @Operation(summary = "寄件方标记线下当面交付（30→40，待接收方确认收货）")

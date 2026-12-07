@@ -81,6 +81,26 @@ public class AppUserController extends JeecgController<AppUser, IAppUserService>
         return Result.OK(true);
     }
 
+    @Operation(summary = "设置是否允许接收赠送")
+    @PostMapping(value = "/updateGiftReceiveEnabled")
+    public Result<Boolean> updateGiftReceiveEnabled(@RequestParam Integer enabled) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        if (enabled == null || (enabled != 0 && enabled != 1)) {
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
+        }
+        AppUser update = new AppUser();
+        update.setId(loginUser.getId());
+        update.setGiftReceiveEnabled(enabled);
+        boolean isUpdateSuccess = iAppUserService.updateUserInfo(update);
+        if (!isUpdateSuccess) {
+            throw new AppException(ExceptionEnum.DATA_UPDATE_ERROR);
+        }
+        return Result.OK(true);
+    }
+
     @Operation(summary = "忘记密码")
     @PostMapping(value = "/forgetPassword")
     public Result<Boolean> forgetPassword(@RequestBody ForgetPasswordVO vo) {

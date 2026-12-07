@@ -62,5 +62,11 @@ public class UserInfoVO implements Serializable {
     @Schema(description = "积分")
     private Integer points;
 
+    @Schema(description = "介绍")
+    private String intro;
+
+    @Schema(description = "是否允许接收赠送：1-允许，0-关闭")
+    private Integer giftReceiveEnabled;
+
 }
 

@@ -79,7 +79,12 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Autowired
     private org.jeecg.modules.app.service.ItemFlowService itemFlowService;
 
-    /** 物品是否存在在途/待确认转入/移库单（锁定判定） */
+    /** 赠送服务：待确认赠送锁判定（@Lazy 防循环依赖） */
+    @Lazy
+    @Autowired
+    private org.jeecg.modules.app.service.IItemGiftService itemGiftService;
+
+    /** 物品是否存在在途/待确认转入/移库单/待确认赠送（锁定判定） */
     private boolean isItemLocked(String itemId) {
         if (ObjectUtil.isEmpty(itemId)) {
             return false;
@@ -87,7 +92,11 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         Long count = itemStorageInMapper.selectCount(new LambdaQueryWrapper<ItemStorageIn>()
                 .eq(ItemStorageIn::getItemId, itemId)
                 .in(ItemStorageIn::getStatus, StorageInConstant.ACTIVE_STATUSES));
-        return count != null && count > 0;
+        if (count != null && count > 0) {
+            return true;
+        }
+        // 待确认赠送锁：物品存在待确认单期间不可编辑/删除（T7）
+        return itemGiftService.hasPendingConfirmLock(itemId);
     }
 
     // 根据itemId查询物品同步记录方法

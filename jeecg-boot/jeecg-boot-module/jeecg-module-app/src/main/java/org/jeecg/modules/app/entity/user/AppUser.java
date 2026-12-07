@@ -104,6 +104,10 @@ public class AppUser implements Serializable {
     @Schema(description = "介绍")
     private String intro;
 
+    @Dict(dicCode = "YES_NO")
+    @Schema(description = "是否允许接收赠送：1-允许，0-关闭")
+    private Integer giftReceiveEnabled;
+
     @JsonFormat(timezone = "GMT+8", pattern = "yyyy-MM-dd HH:mm:ss")
     @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     @Schema(description = "创建时间")

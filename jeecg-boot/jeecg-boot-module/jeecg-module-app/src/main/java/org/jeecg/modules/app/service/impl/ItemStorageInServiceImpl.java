@@ -84,6 +84,9 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
     private IItemInfoService itemInfoService;
     @Autowired
     private Kuaidi100Service kuaidi100Service;
+    @Autowired
+    @Lazy
+    private org.jeecg.modules.app.service.IItemGiftService itemGiftService;
 
     // ==================== 自建仓认证 ====================
 
@@ -267,6 +270,10 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         if (record == null) {
             throw new AppException(ExceptionEnum.STORAGE_IN_NOT_EXIST);
         }
+        // Q1 定案：赠送来源发运单不再走自动下单，改由接收方手动「联系快递」（arrangeDelivery）
+        if (StrUtil.isNotBlank(record.getGiftId())) {
+            throw new AppException(ExceptionEnum.GIFT_ARRANGE_NOT_ALLOWED);
+        }
         if (record.getBizType() != StorageInConstant.BIZ_MOVE
                 || record.getStatus() != StorageInConstant.ST_MOVE_WAIT_RECEIVE) {
             throw new AppException(ExceptionEnum.STORAGE_IN_STATUS_ERROR);
@@ -274,9 +281,36 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         if (!Objects.equals(record.getReceiverUserId(), userId)) {
             throw new AppException(ExceptionEnum.STORAGE_IN_NOT_RECEIVER);
         }
-        // 解析接收方收件信息
-        String[] recInfo = resolveReceiverContact(userId, reqVO.getStationId(),
+        return doMoveConfirmOrder(record, reqVO.getStationId(),
                 reqVO.getStationType() == null ? 1 : reqVO.getStationType());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ItemStorageIn arrangeDelivery(String userId, MoveReceiverConfirmReqVO reqVO) {
+        ItemStorageIn record = getById(reqVO.getRecordId());
+        if (record == null) {
+            throw new AppException(ExceptionEnum.STORAGE_IN_NOT_EXIST);
+        }
+        // Q2 定案：联系快递为赠送发运单专属入口（全端唯一接口），仅实物仓寄送场景
+        if (StrUtil.isBlank(record.getGiftId())) {
+            throw new AppException(ExceptionEnum.GIFT_ARRANGE_NOT_ALLOWED);
+        }
+        if (record.getBizType() != StorageInConstant.BIZ_MOVE
+                || record.getStatus() != StorageInConstant.ST_MOVE_WAIT_RECEIVE) {
+            throw new AppException(ExceptionEnum.GIFT_ARRANGE_STATUS_ERROR);
+        }
+        if (!Objects.equals(record.getReceiverUserId(), userId)) {
+            throw new AppException(ExceptionEnum.STORAGE_IN_NOT_RECEIVER);
+        }
+        return doMoveConfirmOrder(record, reqVO.getStationId(),
+                reqVO.getStationType() == null ? 1 : reqVO.getStationType());
+    }
+
+    /** 确认落仓信息并触发快递100下单（30→31）：moveReceiverConfirm（非赠送单自动）与 arrangeDelivery（赠送单手动）共用 */
+    private ItemStorageIn doMoveConfirmOrder(ItemStorageIn record, String stationId, Integer stationType) {
+        // 解析接收方收件信息
+        String[] recInfo = resolveReceiverContact(record.getReceiverUserId(), stationId, stationType);
         // 解析寄件方信息（发起人自建仓 / 本人）
         String[] sendInfo = resolveSenderContact(record.getUserId(), record.getStationId());
 
@@ -284,8 +318,8 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
                 sendInfo[0], sendInfo[1], sendInfo[2], recInfo[0], recInfo[1], recInfo[2]);
 
         record.setStatus(StorageInConstant.ST_MOVE_ORDERED)
-                .setReceiverStationId(reqVO.getStationId())
-                .setReceiverStationType(reqVO.getStationType() == null ? 1 : reqVO.getStationType())
+                .setReceiverStationId(stationId)
+                .setReceiverStationType(stationType)
                 .setUpdateTime(new Date());
         this.updateById(record);
         return record;
@@ -339,7 +373,7 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         ItemUserInventory senderInv = itemUserInventoryService.queryUserItem(record.getUserId(), record.getItemId());
         boolean senderEmpty = senderInv == null || senderInv.getQuantity() == null || senderInv.getQuantity() <= 0;
         if (senderEmpty) {
-            moveItemStation(record.getItemId(), reqVO.getStationId(), stationType);
+            moveItemStation(resolveMoveItemId(record), reqVO.getStationId(), stationType);
         }
         log.info("发运单线下收货入库完成 recordId={}, receiver={}, station={}, moved={}",
                 record.getId(), userId, reqVO.getStationId(), senderEmpty);
@@ -371,7 +405,7 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         ItemUserInventory senderInv = itemUserInventoryService.queryUserItem(record.getUserId(), record.getItemId());
         boolean senderEmpty = senderInv == null || senderInv.getQuantity() == null || senderInv.getQuantity() <= 0;
         if (senderEmpty && StrUtil.isNotBlank(record.getReceiverStationId())) {
-            moveItemStation(record.getItemId(), record.getReceiverStationId(), record.getReceiverStationType());
+            moveItemStation(resolveMoveItemId(record), record.getReceiverStationId(), record.getReceiverStationType());
         }
         log.info("发运单手动确认签收完成 recordId={}, receiver={}, moved={}",
                 record.getId(), userId, senderEmpty);
@@ -397,11 +431,11 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
                     .setConfirmTime(new Date())
                     .setUpdateTime(new Date());
             this.updateById(record);
-            // 发送方（领取前持有人）库存已清零时，实体迁往接收方落仓
+            // 发送方（领取前持有人）库存已清零时，实体迁往接收方落仓（赠送单迁接收方专属实例）
             ItemUserInventory senderInv = itemUserInventoryService.queryUserItem(record.getUserId(), record.getItemId());
             boolean senderEmpty = senderInv == null || senderInv.getQuantity() == null || senderInv.getQuantity() <= 0;
             if (senderEmpty && StrUtil.isNotBlank(record.getReceiverStationId())) {
-                moveItemStation(record.getItemId(), record.getReceiverStationId(), record.getReceiverStationType());
+                moveItemStation(resolveMoveItemId(record), record.getReceiverStationId(), record.getReceiverStationType());
             }
             log.info("发运单签收入库完成 recordId={}, item={}, receiver={}, moved={}",
                     record.getId(), record.getItemId(), record.getReceiverUserId(), senderEmpty);
@@ -550,7 +584,11 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         Long count = this.getBaseMapper().selectCount(new LambdaQueryWrapper<ItemStorageIn>()
                 .eq(ItemStorageIn::getItemId, itemId)
                 .in(ItemStorageIn::getStatus, StorageInConstant.ACTIVE_STATUSES));
-        return count != null && count > 0;
+        if (count != null && count > 0) {
+            return true;
+        }
+        // 待确认赠送锁：物品存在待确认单期间不可转入/移库（T7）
+        return itemGiftService.hasPendingConfirmLock(itemId);
     }
 
     // ==================== 私有 ====================
@@ -562,6 +600,20 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
             info.setStationType(stationType);
             itemInfoService.updateById(info);
         }
+    }
+
+    /**
+     * 签收迁实体仓的目标实例：赠送发运单迁接收方专属实例（2026-12-07 口径：itemId 唯一归持有者
+     * 维护，领取时接收方已生成自己的 itemId，oriId 保持血缘）；非赠送普通移库迁原实例
+     */
+    private String resolveMoveItemId(ItemStorageIn record) {
+        if (StrUtil.isBlank(record.getGiftId())) {
+            return record.getItemId();
+        }
+        ItemSync receiverSync = itemSyncService.getItemSyncByOriIdAndUserId(
+                record.getOriId(), record.getReceiverUserId());
+        return receiverSync == null || StrUtil.isBlank(receiverSync.getItemId())
+                ? record.getItemId() : receiverSync.getItemId();
     }
 
     /**

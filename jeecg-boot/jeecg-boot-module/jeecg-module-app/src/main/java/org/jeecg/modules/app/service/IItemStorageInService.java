@@ -42,8 +42,11 @@ public interface IItemStorageInService extends IService<ItemStorageIn> {
 
     // ---- 发运（赠送领取后快递寄送） ----
 
-    /** 接收方确认落仓信息并触发快递100下单（30→31） */
+    /** 接收方确认落仓信息并触发快递100下单（30→31）：非赠送单自动链路 */
     ItemStorageIn moveReceiverConfirm(String userId, MoveReceiverConfirmReqVO reqVO);
+
+    /** 联系快递（赠送发运单专属手动下单 30→31，Q1/Q2 定案：仅赠送来源单，唯一接口） */
+    ItemStorageIn arrangeDelivery(String userId, MoveReceiverConfirmReqVO reqVO);
 
     /** 寄件方标记线下当面交付（30→40，待接收方确认收货） */
     ItemStorageIn moveOfflineDeliver(String userId, String recordId);

@@ -41,6 +41,12 @@ public enum ExceptionEnum {
     GIFT_INSUFFICIENT_QUANTITY(10606, "赠送剩余数量不足"),
     GIFT_ALREADY_CANCELLED(10607, "赠送已撤回"),
     GIFT_ALREADY_RECEIVED(10608, "赠送已领完"),
+    GIFT_RECEIVER_CLOSED(10609, "对方已关闭接收赠送"),
+    GIFT_NOT_PENDING_CONFIRM(10610, "赠送不在待确认状态"),
+    GIFT_RECEIVE_LIMIT_EXCEEDED(10611, "单次批量处理上限20条"),
+    GIFT_ARRANGE_NOT_ALLOWED(10612, "仅赠送发运单可联系快递"),
+    GIFT_ARRANGE_STATUS_ERROR(10613, "发运单不在待寄送状态"),
+    GIFT_SELF_NOT_ALLOWED(10614, "不能赠送给自己"),
     // 仓储站点 10700-10800
     STATION_NOT_EXIST(10700, "仓储站点不存在"),
     STATION_NOT_AVAILABLE(10701, "仓储站点未开放"),

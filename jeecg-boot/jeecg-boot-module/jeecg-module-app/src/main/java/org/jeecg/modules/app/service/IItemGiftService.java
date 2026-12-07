@@ -65,6 +65,11 @@ public interface IItemGiftService extends IService<ItemGift> {
     Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type);
 
     /**
+     * 查询用户赠送记录列表（按状态过滤，收件箱用：type=2 且 status=5 仅查待确认定向赠送）
+     */
+    Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type, Integer status);
+
+    /**
      * 查询赠送领取明细（多人领取记录）
      *
      * @param giftId 赠送记录ID
@@ -88,5 +93,48 @@ public interface IItemGiftService extends IService<ItemGift> {
      * @return 赠送记录
      */
     ItemGift getGiftByCode(String giftCode);
+
+    /**
+     * 响应定向赠送（确认制）：接收方单个接收/拒绝
+     *
+     * @param giftId 赠送记录ID
+     * @param action accept-接收 / reject-拒绝
+     * @param userId 接收方用户ID
+     * @return 处理结果（accept 时含 shipRecordId/shipDepositNo）
+     */
+    Map<String, Object> respondGift(String giftId, String action, String userId);
+
+    /**
+     * 批量响应定向赠送：逐条独立事务处理，返回逐条结果（上限20）
+     *
+     * @param giftIds 赠送记录ID列表
+     * @param action  accept-接收 / reject-拒绝
+     * @param userId  接收方用户ID
+     * @return 逐条结果明细：giftId/success/message
+     */
+    List<Map<String, Object>> batchRespond(List<String> giftIds, String action, String userId);
+
+    /**
+     * 待确认单惰性过期翻转（72h）：过期则翻转 EXPIRED 并退回库存
+     *
+     * @param gift 赠送记录（可传查询前副本）
+     * @return true=本次发生了过期翻转
+     */
+    boolean expireIfNeeded(ItemGift gift);
+
+    /**
+     * 物品级待确认锁定判定：存在 PENDING_CONFIRM 单的物品不可赠送/删除/编辑/再次要约
+     */
+    boolean hasPendingConfirmLock(String itemId);
+
+    /**
+     * 统计待确认赠送数（收件箱角标）
+     */
+    long countPendingConfirm(String receiverUserId);
+
+    /**
+     * 接收码查询：返回接收人公开信息（昵称/头像/介绍）+ 接收开关状态
+     */
+    Map<String, Object> queryReceiverProfile(String receiverUserId);
 
 }

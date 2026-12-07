@@ -39,6 +39,15 @@ public class ItemGiftRspVO implements Serializable {
     @Schema(description = "二维码内容（Base64，公开赠送时返回）")
     private String qrCode;
 
+    @Schema(description = "赠送状态（确认制：定向赠送创建后为 5-待确认）")
+    private Integer status;
+
+    @Schema(description = "有效期截止时间（定向赠送为 72h）")
+    private Date validEndTime;
+
+    @Schema(description = "接收人昵称（定向赠送时返回）")
+    private String receiverNickname;
+
     @Schema(description = "创建时间")
     private Date createTime;
 

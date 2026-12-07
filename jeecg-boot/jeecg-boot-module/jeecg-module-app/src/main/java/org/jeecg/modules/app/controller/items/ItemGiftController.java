@@ -74,6 +74,48 @@ public class ItemGiftController {
         return Result.OK(result);
     }
 
+    @Operation(summary = "响应赠送（接收/拒绝，接收方确认制）")
+    @PostMapping(value = "/respond")
+    public Result<Map<String, Object>> respondGift(@RequestParam String giftId,
+                                                   @RequestParam String action) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        return Result.OK(itemGiftService.respondGift(giftId, action, loginUser.getId()));
+    }
+
+    @Operation(summary = "批量响应赠送（接收/拒绝，逐条独立处理，上限20）")
+    @PostMapping(value = "/batchRespond")
+    public Result<List<Map<String, Object>>> batchRespond(@RequestBody List<String> giftIds,
+                                                          @RequestParam String action) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        return Result.OK(itemGiftService.batchRespond(giftIds, action, loginUser.getId()));
+    }
+
+    @Operation(summary = "接收码查询（扫用户二维码后展示公开信息与接收开关状态）")
+    @GetMapping(value = "/receiver/query")
+    public Result<Map<String, Object>> receiverQuery(@RequestParam String userId) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        return Result.OK(itemGiftService.queryReceiverProfile(userId));
+    }
+
+    @Operation(summary = "待确认赠送数（收件箱角标）")
+    @GetMapping(value = "/pendingCount")
+    public Result<Long> pendingCount() {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        return Result.OK(itemGiftService.countPendingConfirm(loginUser.getId()));
+    }
+
     @Operation(summary = "领取赠送")
     @PostMapping(value = "/receive")
     public Result<Map<String, Object>> receiveGift(@RequestBody ReceiveGiftReqVO reqVO) {
@@ -100,13 +142,14 @@ public class ItemGiftController {
     @GetMapping(value = "/list")
     public Result<Page<ItemGiftListVO>> list(@RequestParam(defaultValue = "1") Integer pageNo,
                                              @RequestParam(defaultValue = "10") Integer pageSize,
-                                             @RequestParam(defaultValue = "1") Integer type) {
+                                             @RequestParam(defaultValue = "1") Integer type,
+                                             @RequestParam(required = false) Integer status) {
         AppUser loginUser = AppAuthUtil.getUserInfo();
         if (ObjectUtil.isEmpty(loginUser)) {
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
         Page<ItemGift> page = new Page<>(pageNo, pageSize);
-        Page<ItemGiftListVO> result = itemGiftService.queryGiftList(page, loginUser.getId(), type);
+        Page<ItemGiftListVO> result = itemGiftService.queryGiftList(page, loginUser.getId(), type, status);
         return Result.OK(result);
     }
 
