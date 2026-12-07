@@ -1,7 +1,6 @@
 package org.jeecg.modules.app.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.ObjectUtil;
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -14,10 +13,10 @@ import org.jeecg.modules.app.bean.enums.ItemStatusEnum;
 import org.jeecg.modules.app.bean.enums.SyncOpsEnum;
 import org.jeecg.modules.app.bean.enums.SyncStatusEnum;
 import org.jeecg.modules.app.bean.exception.AppException;
-import org.jeecg.modules.app.constant.LockConstant;
 import org.jeecg.modules.app.bean.vo.inventory.ItemInventoryVO;
 import org.jeecg.modules.app.bean.vo.item.ItemInfoCreateVO;
 import org.jeecg.modules.app.bean.vo.queue.*;
+import org.jeecg.modules.app.constant.LockConstant;
 import org.jeecg.modules.app.constant.StorageInConstant;
 import org.jeecg.modules.app.entity.ItemInfo;
 import org.jeecg.modules.app.entity.ItemStorageIn;
@@ -28,18 +27,17 @@ import org.jeecg.modules.app.mapper.ItemSyncMapper;
 import org.jeecg.modules.app.mip.LineageService;
 import org.jeecg.modules.app.mip.MipEventType;
 import org.jeecg.modules.app.mip.MipWriteSupport;
-import org.jeecg.modules.app.service.IItemInfoService;
-import org.jeecg.modules.app.service.IItemRecycleService;
-import org.jeecg.modules.app.service.IItemRuinsService;
-import org.jeecg.modules.app.service.IItemSyncService;
-import org.jeecg.modules.app.service.IItemUserInventoryService;
+import org.jeecg.modules.app.service.*;
 import org.jeecg.modules.app.utils.FieldElementUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -211,7 +209,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Transactional(rollbackFor = Exception.class)
     public boolean syncUploadAdd(ItemSyncReqVO syncReqVO) {
         ItemSync itemSyncExist = validateAndGetItemSync(syncReqVO);
-        
+
         ItemSync itemSync = FieldElementUtil.convertToJsonFields(syncReqVO, new ItemSync());
         return updateItemSyncAndRelated(itemSyncExist, itemSync, syncReqVO);
     }
@@ -229,21 +227,24 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             throw new AppException(ExceptionEnum.ITEM_FLOW_OFFERED);
         }
 
+        // 已挖宝藏宝图状态锁：藏宝状态（元素 34）不允许再修改（缺失补注入）
+        FieldElementUtil.lockTreasureStatus(syncReqVO, itemSyncExist.getFields());
+
         ItemSync itemSync = FieldElementUtil.convertToJsonFields(syncReqVO, new ItemSync());
         return updateItemSyncAndRelated(itemSyncExist, itemSync, syncReqVO);
     }
 
     private ItemSync validateAndGetItemSync(ItemSyncReqVO syncReqVO) {
-        if (ObjectUtil.isEmpty(syncReqVO.getItemId()) || 
-            ObjectUtil.isEmpty(syncReqVO.getOriId()) || 
-            ObjectUtil.isEmpty(syncReqVO.getUserId())) {
+        if (ObjectUtil.isEmpty(syncReqVO.getItemId()) ||
+                ObjectUtil.isEmpty(syncReqVO.getOriId()) ||
+                ObjectUtil.isEmpty(syncReqVO.getUserId())) {
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
 
         ItemSync itemSyncExist = this.queryItemSyncByItemId(
-            syncReqVO.getItemId(), 
-            syncReqVO.getOriId(), 
-            syncReqVO.getUserId()
+                syncReqVO.getItemId(),
+                syncReqVO.getOriId(),
+                syncReqVO.getUserId()
         );
 
         if (ObjectUtil.isEmpty(itemSyncExist)) {
@@ -255,6 +256,9 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
                 && SyncStatusEnum.DESTROYED.getCode() == itemSyncExist.getStatus()) {
             throw new AppException(ExceptionEnum.ITEM_DESTROYED);
         }
+
+        // 拓展数据（extend_data）JSON 化大小校验：限 1MB 内，超限拒收
+        FieldElementUtil.checkExtendDataSize(syncReqVO.getExtendData());
 
         return itemSyncExist;
     }
@@ -289,7 +293,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         if (!result) {
             throw new AppException(ExceptionEnum.ITEM_VERSION_CONFLICT);
         }
-        
+
         if (result) {
             ItemInfoCreateVO itemInfoCreateVO = FieldElementUtil.convertObject(itemSync, new ItemInfoCreateVO());
             itemInfoService.updateItemInfo(itemInfoCreateVO);
@@ -726,7 +730,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Override
     public BatchItemSyncRspVO batchSyncUpload(BatchItemSyncReqVO batchVO) {
         BatchItemSyncRspVO rspVO = new BatchItemSyncRspVO();
-        
+
         if (ObjectUtil.isEmpty(batchVO.getItems())) {
             return rspVO;
         }

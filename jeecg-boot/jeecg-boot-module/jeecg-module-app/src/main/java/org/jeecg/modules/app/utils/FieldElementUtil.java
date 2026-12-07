@@ -4,14 +4,119 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
 import com.alibaba.druid.util.StringUtils;
 import com.alibaba.fastjson.JSON;
+import org.jeecg.modules.app.bean.enums.ExceptionEnum;
+import org.jeecg.modules.app.bean.exception.AppException;
 import org.jeecg.modules.app.bean.vo.fields.ElementAttributeVO;
+import org.jeecg.modules.app.bean.vo.fields.ElementContentVO;
 import org.jeecg.modules.app.bean.vo.fields.ElementTagVO;
 import org.jeecg.modules.app.bean.vo.fields.ExtendDataVO;
 import org.jeecg.modules.app.bean.vo.fields.FieldElementVO;
+import org.jeecg.modules.app.bean.vo.queue.ItemSyncReqVO;
 
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 public class FieldElementUtil {
+
+    /**
+     * 拓展数据（extend_data）JSON 序列化大小上限：1MB（UTF-8 字节）。
+     * 防止附录（如藏宝图 notes）无限膨胀撑爆 extend_data 列与同步链路
+     */
+    public static final int MAX_EXTEND_DATA_BYTES = 1024 * 1024;
+
+    /** 藏宝图玩法：藏宝状态字段元素（字典内 element 34，App 勾选面板不提供选择） */
+    public static final int TREASURE_STATUS_ELEMENT = 34;
+
+    /** 藏宝图玩法：藏宝状态值（0 未挖宝 / 1 已挖宝），由挖宝打卡翻转，已挖宝后不可再修改 */
+    public static final String TREASURE_STATUS_UNDIG = "0";
+    public static final String TREASURE_STATUS_DUG = "1";
+
+    /**
+     * 拓展数据大小校验：将 ExtendDataVO JSON 序列化（与 convertToJsonFields
+     * 落库口径一致）后限制在 1MB 内（UTF-8 字节），超限拒收
+     */
+    public static void checkExtendDataSize(ExtendDataVO extendData) {
+        if (extendData == null) {
+            return;
+        }
+        try {
+            String json = JSON.toJSONString(extendData);
+            if (json != null
+                    && json.getBytes(StandardCharsets.UTF_8).length > MAX_EXTEND_DATA_BYTES) {
+                throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR, "拓展数据超过大小限制（1MB）");
+            }
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception e) {
+            // 序列化异常按非法数据处理
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR, "拓展数据格式非法");
+        }
+    }
+
+    /**
+     * 藏宝状态锁：已挖宝的藏宝图（现状 fields 元素 34 =「已挖宝」）不允许再修改藏宝状态——
+     * 编辑上行 fields 带元素 34 时强制回写「已挖宝」；缺失时补注入（防全量覆盖丢字段）。
+     * 现状快照解析失败按未锁处理（不阻断普通编辑链路）
+     *
+     * @param req               编辑上行请求（fields 就地锁定）
+     * @param currentFieldsJson 现有物品 fields 快照（ItemSync.fields JSON 字符串）
+     */
+    public static void lockTreasureStatus(ItemSyncReqVO req, String currentFieldsJson) {
+        if (req == null || req.getFields() == null) {
+            return;
+        }
+        if (!TREASURE_STATUS_DUG.equals(currentTreasureStatus(currentFieldsJson))) {
+            return;
+        }
+        boolean found = false;
+        for (FieldElementVO field : req.getFields()) {
+            if (field != null && TREASURE_STATUS_ELEMENT == field.getElement()) {
+                found = true;
+                ElementContentVO content = field.getContent();
+                if (content == null) {
+                    content = new ElementContentVO();
+                    field.setContent(content);
+                }
+                content.setValue(TREASURE_STATUS_DUG);
+                break;
+            }
+        }
+        if (!found) {
+            req.getFields().add(
+                    new FieldElementVO()
+                            .setElement(TREASURE_STATUS_ELEMENT)
+                            .setName("藏宝状态")
+                            .setSort(TREASURE_STATUS_ELEMENT)
+                            .setVisible(0)
+                            .setContent(new ElementContentVO().setValue(TREASURE_STATUS_DUG))
+            );
+        }
+    }
+
+    /** 现有 fields 快照中元素 34 的状态值（'1'=已挖宝；缺失/解析失败返回空串） */
+    private static String currentTreasureStatus(String fieldsJson) {
+        if (StringUtils.isEmpty(fieldsJson)) {
+            return "";
+        }
+        try {
+            List<FieldElementVO> fields = JSON.parseArray(fieldsJson, FieldElementVO.class);
+            if (fields == null) {
+                return "";
+            }
+            for (FieldElementVO field : fields) {
+                if (field == null || field.getElement() == null
+                        || TREASURE_STATUS_ELEMENT != field.getElement()) {
+                    continue;
+                }
+                ElementContentVO content = field.getContent();
+                Object value = content == null ? null : content.getValue();
+                return value == null ? "" : String.valueOf(value);
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
 
     /**
      * 反向转换：将VO对象的List/Object字段转换为JSON字符串
