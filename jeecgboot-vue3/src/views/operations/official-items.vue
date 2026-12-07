@@ -3,7 +3,6 @@
     <BasicTable @register="registerTable">
       <template #tableTitle>
         <a-button type="primary" preIcon="ant-design:plus-outlined" @click="openAdd">官方建档</a-button>
-        <span class="table-tip">殷墟官方账号名下物品，与用户物品管理逻辑一致：丢弃进殷墟、收回、删除</span>
       </template>
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'name'">
@@ -11,9 +10,6 @@
             <a-avatar v-if="record.cover" :src="record.cover" :size="22" shape="square" />
             {{ record.name || record.itemId }}
           </a>
-        </template>
-        <template v-else-if="column.key === 'shelfStatusText'">
-          <a-tag :color="record.shelfStatus === 1 ? 'success' : 'default'">{{ record.shelfStatusText }}</a-tag>
         </template>
         <template v-else-if="column.key === 'tagsText'">
           <template v-if="record.tagsText">
@@ -33,17 +29,13 @@
               },
               {
                 label: '丢弃',
-                ifShow: record.shelfStatus !== 1,
                 popConfirm: { title: '确认丢弃到殷墟？丢弃后 App 广场可见、可拾取', confirm: handleDrop.bind(null, record) },
               },
               {
                 label: '删除',
                 color: 'error',
                 popConfirm: {
-                  title:
-                    record.shelfStatus === 1
-                      ? '该物品在殷墟，删除将一并撤回广场记录，确认删除？'
-                      : '确认删除该官方物品？',
+                  title: '确认删除该官方物品？',
                   confirm: handleDelete.bind(null, record),
                 },
               },
@@ -89,6 +81,9 @@
             </a-form-item>
           </a-col>
         </a-row>
+        <a-form-item label="地图选点">
+          <a-button @click="openMapPicker">在地图上选取经纬度</a-button>
+        </a-form-item>
         <a-form-item label="定位地址" name="address">
           <a-input v-model:value="formState.address" placeholder="选填，App 附近卡片展示" :maxlength="60" allow-clear />
         </a-form-item>
@@ -113,9 +108,6 @@
         <a-descriptions-item label="物品名称">{{ detailRecord.name }}</a-descriptions-item>
         <a-descriptions-item label="等级">等级 {{ detailRecord.level }}</a-descriptions-item>
         <a-descriptions-item label="价格">{{ detailRecord.price != null ? `¥${detailRecord.price}` : '-' }}</a-descriptions-item>
-        <a-descriptions-item label="状态">
-          <a-tag :color="detailRecord.shelfStatus === 1 ? 'success' : 'default'">{{ detailRecord.shelfStatusText }}</a-tag>
-        </a-descriptions-item>
         <a-descriptions-item label="累计拾取">{{ detailRecord.pickedCount ?? 0 }}</a-descriptions-item>
         <a-descriptions-item label="标签">{{ detailRecord.tagsText || '-' }}</a-descriptions-item>
         <a-descriptions-item label="定位地址">{{ detailRecord.locationText || '无定位（不参与附近检索）' }}</a-descriptions-item>
@@ -124,6 +116,9 @@
       </a-descriptions>
       <a-image v-if="detailRecord?.cover" :src="detailRecord.cover" :width="160" style="margin-top: 12px; border-radius: 8px" />
     </a-drawer>
+
+    <!-- 地图选点：搜索/点选填充经纬度与定位地址 -->
+    <MapPickerModal ref="mapPickerRef" @picked="onMapPicked" />
   </div>
 </template>
 
@@ -133,6 +128,7 @@
   import { useMessage } from '/@/hooks/web/useMessage';
   import { JImageUpload } from '/@/components/Form';
   import { addOfficialItem, editOfficialItem, officialItemList, shelfOfficialItem, deleteOfficialItem } from '/@/api/ruins/ruinsOfficialApi';
+  import MapPickerModal from './components/MapPickerModal.vue';
 
   const { createMessage } = useMessage();
 
@@ -142,8 +138,6 @@
     { title: '物品名称', dataIndex: 'name', key: 'name', width: 180 },
     { title: '等级', dataIndex: 'level', width: 70, align: 'center' },
     { title: '价格', dataIndex: 'price', key: 'price', width: 90 },
-    { title: '状态', dataIndex: 'shelfStatusText', key: 'shelfStatusText', width: 110, align: 'center' },
-    { title: '累计拾取', dataIndex: 'pickedCount', width: 90, align: 'center' },
     { title: '定位地址', dataIndex: 'locationText', width: 170, ellipsis: true },
     { title: '标签', dataIndex: 'tagsText', key: 'tagsText', width: 160, ellipsis: true },
     { title: '描述', dataIndex: 'description', ellipsis: true },
@@ -153,13 +147,6 @@
   const searchFormSchema = [
     { label: '物品名称', field: 'keyword', component: 'Input', componentProps: { placeholder: '请输入物品名称', allowClear: true }, colProps: { span: 6 } },
     { label: '等级', field: 'level', component: 'Select', componentProps: { options: levelOptions, allowClear: true, placeholder: '请选择等级' }, colProps: { span: 6 } },
-    {
-      label: '状态',
-      field: 'shelfStatus',
-      component: 'Select',
-      componentProps: { options: [{ label: '在殷墟待拾取', value: 1 }, { label: '未丢弃', value: 0 }], allowClear: true, placeholder: '请选择状态' },
-      colProps: { span: 6 },
-    },
   ];
 
   const [registerTable, { reload }] = useTable({
@@ -169,8 +156,9 @@
     columns,
     canResize: false,
     showTableSetting: true,
+    useSearchForm: true,
     formConfig: { schemas: searchFormSchema, autoSubmitOnEnter: true },
-    actionColumn: { width: 170, dataIndex: 'action' },
+    actionColumn: { width: 150, fixed: 'right', dataIndex: 'action' },
     beforeFetch: (params) => ({ ...params, pageNo: params.pageNo ?? 1 }),
   });
 
@@ -259,6 +247,23 @@
     formState.longitude = undefined;
     formState.address = '';
     formState.description = '';
+  }
+
+  // ---------- 地图选点：弹窗选点后回填经纬度（成对），地址非空时一并回填 ----------
+  const mapPickerRef = ref();
+  function openMapPicker() {
+    const initial =
+      formState.latitude != null && formState.longitude != null
+        ? { latitude: formState.latitude, longitude: formState.longitude }
+        : undefined;
+    mapPickerRef.value?.open(initial);
+  }
+  function onMapPicked(value: { latitude: number; longitude: number; address: string }) {
+    formState.latitude = value.latitude;
+    formState.longitude = value.longitude;
+    if (value.address) {
+      formState.address = value.address;
+    }
   }
 
   // ---------- 详情抽屉 ----------

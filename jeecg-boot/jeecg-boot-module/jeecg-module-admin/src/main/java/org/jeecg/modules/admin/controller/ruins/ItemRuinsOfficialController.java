@@ -85,13 +85,12 @@ public class ItemRuinsOfficialController {
         return Result.OK("官方物品建档成功，可丢弃到殷墟", Map.of("itemId", itemId));
     }
 
-    @Operation(summary = "官方物品分页列表（含丢弃状态/拾取统计/定位地址，支持名称/等级/状态过滤）")
+    @Operation(summary = "官方物品分页列表（仅未丢弃，在殷墟的物品由殷墟管理维护；支持名称/等级过滤）")
     @GetMapping("/list")
     public Result<?> list(@RequestParam(defaultValue = "1") Integer pageNo,
                           @RequestParam(defaultValue = "10") Integer pageSize,
                           @RequestParam(required = false) String keyword,
-                          @RequestParam(required = false) Integer level,
-                          @RequestParam(required = false) Integer shelfStatus) {
+                          @RequestParam(required = false) Integer level) {
         String officialUserId = ruinsOfficialMapper.findOfficialUserId();
         Map<String, Object> data = new HashMap<>();
         if (!StringUtils.hasText(officialUserId)) {
@@ -102,10 +101,10 @@ public class ItemRuinsOfficialController {
         int size = Math.max(1, Math.min(100, pageSize));
         String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
         List<Map<String, Object>> records = ruinsOfficialMapper.listLibrary(
-                officialUserId, kw, level, shelfStatus, (Math.max(1, pageNo) - 1) * size, size);
+                officialUserId, kw, level, (Math.max(1, pageNo) - 1) * size, size);
         records.forEach(this::fillDisplay);
         data.put("records", records);
-        data.put("total", ruinsOfficialMapper.countLibrary(officialUserId, kw, level, shelfStatus));
+        data.put("total", ruinsOfficialMapper.countLibrary(officialUserId, kw, level));
         return Result.ok(data);
     }
 

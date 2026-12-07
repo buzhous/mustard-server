@@ -62,37 +62,33 @@ public interface RuinsOfficialMapper {
                         @Param("userId") String userId,
                         @Param("itemId") String itemId);
 
-    /** 官方物品分页（含丢弃状态/拾取统计：在殷墟=存在 status=0 的殷墟记录；支持名称/等级/丢弃状态过滤） */
+    /** 官方物品分页（仅未丢弃：排除存在 status=0 殷墟记录的物品，在殷墟的由「殷墟管理」维护；支持名称/等级过滤） */
     @Select("<script>"
             + "SELECT i.id AS itemId, i.ori_id AS oriId, i.name, i.icon AS cover, i.level, i.quantity, "
             + " i.price, i.description, i.tags, i.fields, i.create_time AS createTime, "
-            + " (SELECT COUNT(*) FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0) AS activeShelfCount, "
+            + " 0 AS activeShelfCount, "
             + " (SELECT COUNT(*) FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 1) AS pickedCount "
             + "FROM tbl_item_info i WHERE i.user_id = #{userId} AND i.status = 1 "
+            + " AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0) "
             + "<if test='keyword != null and keyword != \"\"'> AND i.name LIKE CONCAT('%', #{keyword}, '%')</if>"
             + "<if test='level != null'> AND i.level = #{level}</if>"
-            + "<if test='shelfStatus != null and shelfStatus == 1'> AND EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0)</if>"
-            + "<if test='shelfStatus != null and shelfStatus == 0'> AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0)</if>"
             + " ORDER BY i.create_time DESC LIMIT #{offset}, #{size}"
             + "</script>")
     List<Map<String, Object>> listLibrary(@Param("userId") String userId,
                                           @Param("keyword") String keyword,
                                           @Param("level") Integer level,
-                                          @Param("shelfStatus") Integer shelfStatus,
                                           @Param("offset") int offset,
                                           @Param("size") int size);
 
     @Select("<script>"
             + "SELECT COUNT(*) FROM tbl_item_info i WHERE i.user_id = #{userId} AND i.status = 1 "
+            + " AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0) "
             + "<if test='keyword != null and keyword != \"\"'> AND i.name LIKE CONCAT('%', #{keyword}, '%')</if>"
             + "<if test='level != null'> AND i.level = #{level}</if>"
-            + "<if test='shelfStatus != null and shelfStatus == 1'> AND EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0)</if>"
-            + "<if test='shelfStatus != null and shelfStatus == 0'> AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0)</if>"
             + "</script>")
     long countLibrary(@Param("userId") String userId,
                       @Param("keyword") String keyword,
-                      @Param("level") Integer level,
-                      @Param("shelfStatus") Integer shelfStatus);
+                      @Param("level") Integer level);
 
     /** 官方物品详情（上架/下架/删除前校验取数） */
     @Select("SELECT id, ori_id AS oriId, name, icon, level, quantity, price, description, fields, tags, extend_data "
