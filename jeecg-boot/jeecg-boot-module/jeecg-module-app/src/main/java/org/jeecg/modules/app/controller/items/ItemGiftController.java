@@ -74,7 +74,7 @@ public class ItemGiftController {
         return Result.OK(result);
     }
 
-    @Operation(summary = "响应赠送（接收/拒绝，接收方确认制）")
+    @Operation(summary = "响应赠送（免确认改造：仅支持拒绝，指定赠送待领取可拒，整单退回）")
     @PostMapping(value = "/respond")
     public Result<Map<String, Object>> respondGift(@RequestParam String giftId,
                                                    @RequestParam String action) {
@@ -85,7 +85,7 @@ public class ItemGiftController {
         return Result.OK(itemGiftService.respondGift(giftId, action, loginUser.getId()));
     }
 
-    @Operation(summary = "批量响应赠送（接收/拒绝，逐条独立处理，上限20）")
+    @Operation(summary = "批量响应赠送（免确认改造：仅支持拒绝，逐条独立处理，上限20）")
     @PostMapping(value = "/batchRespond")
     public Result<List<Map<String, Object>>> batchRespond(@RequestBody List<String> giftIds,
                                                           @RequestParam String action) {
@@ -106,14 +106,14 @@ public class ItemGiftController {
         return Result.OK(itemGiftService.queryReceiverProfile(userId));
     }
 
-    @Operation(summary = "待确认赠送数（收件箱角标）")
+    @Operation(summary = "待领取赠送数（收件箱角标：指定好友赠送创建即待领取）")
     @GetMapping(value = "/pendingCount")
     public Result<Long> pendingCount() {
         AppUser loginUser = AppAuthUtil.getUserInfo();
         if (ObjectUtil.isEmpty(loginUser)) {
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
-        return Result.OK(itemGiftService.countPendingConfirm(loginUser.getId()));
+        return Result.OK(itemGiftService.countPendingReceive(loginUser.getId()));
     }
 
     @Operation(summary = "领取赠送")
@@ -148,18 +148,30 @@ public class ItemGiftController {
         return Result.OK(itemGiftService.revokeReceived(giftId, loginUser.getId()));
     }
 
-    @Operation(summary = "赠送记录列表")
+    @Operation(summary = "收回退回物（拒绝/过期/赠送失败统一退回通道：托管物转回赠送人资产，幂等）")
+    @PostMapping(value = "/claim-return")
+    public Result<Map<String, Object>> claimReturn(@RequestParam String giftId) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        return Result.OK(itemGiftService.claimReturn(giftId, loginUser.getId()));
+    }
+
+    @Operation(summary = "赠送记录列表（待领取聚合 type=2&status=0；退回待收回聚合 type=1&returnStatus=1 配合 status=4/6/7）")
     @GetMapping(value = "/list")
     public Result<Page<ItemGiftListVO>> list(@RequestParam(defaultValue = "1") Integer pageNo,
                                              @RequestParam(defaultValue = "10") Integer pageSize,
                                              @RequestParam(defaultValue = "1") Integer type,
-                                             @RequestParam(required = false) Integer status) {
+                                             @RequestParam(required = false) Integer status,
+                                             @RequestParam(required = false) Integer returnStatus) {
         AppUser loginUser = AppAuthUtil.getUserInfo();
         if (ObjectUtil.isEmpty(loginUser)) {
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
         Page<ItemGift> page = new Page<>(pageNo, pageSize);
-        Page<ItemGiftListVO> result = itemGiftService.queryGiftList(page, loginUser.getId(), type, status);
+        Page<ItemGiftListVO> result =
+                itemGiftService.queryGiftList(page, loginUser.getId(), type, status, returnStatus);
         return Result.OK(result);
     }
 

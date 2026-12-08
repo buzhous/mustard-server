@@ -77,9 +77,16 @@ public interface IItemGiftService extends IService<ItemGift> {
     Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type);
 
     /**
-     * 查询用户赠送记录列表（按状态过滤，收件箱用：type=2 且 status=5 仅查待确认定向赠送）
+     * 查询用户赠送记录列表（按状态过滤，收件箱用：type=2 且 status=0 仅查待领取定向赠送）
      */
     Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type, Integer status);
+
+    /**
+     * 查询用户赠送记录列表（状态 + 退回子状态过滤）：
+     * 待领取聚合 type=2&status=0；退回待收回聚合 type=1&returnStatus=1（配合 status=4/6/7 区分退回原因）
+     */
+    Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type, Integer status,
+                                       Integer returnStatus);
 
     /**
      * 查询赠送领取明细（多人领取记录）
@@ -107,27 +114,30 @@ public interface IItemGiftService extends IService<ItemGift> {
     ItemGift getGiftByCode(String giftCode);
 
     /**
-     * 响应定向赠送（确认制）：接收方单个接收/拒绝
+     * 响应定向赠送（免确认改造：仅保留拒绝）：仅指定赠送（giftType=1）且待领取（status=0）可拒，
+     * 整单退回托管（置 6 + returnStatus=1，托管剩余物进赠送人收件箱待收回）；
+     * accept 已随确认制下线，传 accept 返回明确业务错误（领取直接走 receive 接口）
      *
      * @param giftId 赠送记录ID
-     * @param action accept-接收 / reject-拒绝
+     * @param action 仅支持 reject-拒绝
      * @param userId 接收方用户ID
-     * @return 处理结果（accept 时含 shipRecordId/shipDepositNo）
+     * @return 处理结果（giftId/status/returnStatus）
      */
     Map<String, Object> respondGift(String giftId, String action, String userId);
 
     /**
-     * 批量响应定向赠送：逐条独立事务处理，返回逐条结果（上限20）
+     * 批量响应定向赠送（仅拒绝）：逐条独立事务处理，返回逐条结果（上限20）
      *
      * @param giftIds 赠送记录ID列表
-     * @param action  accept-接收 / reject-拒绝
+     * @param action  仅支持 reject-拒绝
      * @param userId  接收方用户ID
-     * @return 逐条结果明细：giftId/success/message
+     * @return 逐条结果明细：giftId/success/status/message
      */
     List<Map<String, Object>> batchRespond(List<String> giftIds, String action, String userId);
 
     /**
-     * 待确认单惰性过期翻转（72h）：过期则翻转 EXPIRED 并退回库存
+     * 赠送单惰性过期翻转：待领取（0）/部分领取（1）且 validEndTime 已过 → 置 4 已过期，
+     * 剩余托管物标记 returnStatus=1（退回赠送人收件箱待收回，物品保持托管直至 claim-return 收回）
      *
      * @param gift 赠送记录（可传查询前副本）
      * @return true=本次发生了过期翻转
@@ -135,14 +145,41 @@ public interface IItemGiftService extends IService<ItemGift> {
     boolean expireIfNeeded(ItemGift gift);
 
     /**
-     * 物品级待确认锁定判定：存在 PENDING_CONFIRM 单的物品不可赠送/删除/编辑/再次要约
+     * 过期定时兜底：扫描 status IN (0,1) 且 validEndTime 已过期的赠送单，
+     * 逐条条件更新翻转 4 + returnStatus=1（与领取懒校验双保险）
+     *
+     * @return 本次翻转单数
      */
-    boolean hasPendingConfirmLock(String itemId);
+    int expireOverdueGifts();
 
     /**
-     * 统计待确认赠送数（收件箱角标）
+     * 赠送失败标记（领取校验失败，独立事务提交）：指定赠送单待领取（0）→ 置 7 赠送失败 + returnStatus=1
+     * （整单托管退回赠送人收件箱，与领取同一调用链内先行落库，不受外层事务回滚影响）
+     *
+     * @param giftId 赠送记录ID
      */
-    long countPendingConfirm(String receiverUserId);
+    void markGiftFailed(String giftId);
+
+    /**
+     * 收回退回物（统一退回通道）：仅赠送人本人、returnStatus=1 时可调；
+     * 托管剩余物转回赠送人资产（复用退回入库逻辑），置 returnStatus=2；
+     * 幂等：returnStatus=2 时重复调用直接返回成功，不重复入库
+     *
+     * @param giftId 赠送记录ID
+     * @param userId 操作人用户ID（须为赠送人本人）
+     * @return 入库物品信息（itemId/quantity/itemInfo，与 receive 响应结构对齐：shipRecordId/shipDepositNo 恒为 null）
+     */
+    Map<String, Object> claimReturn(String giftId, String userId);
+
+    /**
+     * 物品级托管锁定判定：存在托管中（待领取 status=0）指定赠送单的物品不可赠送/删除/编辑/再次要约
+     */
+    boolean hasDirectGiftLock(String itemId);
+
+    /**
+     * 统计待领取赠送数（收件箱角标：指定好友赠送创建即待领取）
+     */
+    long countPendingReceive(String receiverUserId);
 
     /**
      * 接收码查询：返回接收人公开信息（昵称/头像/介绍）+ 接收开关状态

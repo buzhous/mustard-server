@@ -35,8 +35,11 @@ public class ItemGift implements Serializable {
     @Schema(description = "赠送类型：1-指定用户赠送，2-公开赠送", example = "1")
     private Integer giftType;
 
-    @Schema(description = "赠送状态：0-待领取，1-部分领取，2-已领完，3-已撤回，4-已过期")
+    @Schema(description = "赠送状态：0-待领取，1-部分领取，2-已领完，3-已撤回，4-已过期，6-已拒绝，7-赠送失败")
     private Integer status;
+
+    @Schema(description = "退回子状态：0-未退回，1-退回待收回（拒绝/过期/赠送失败，托管物进赠送人收件箱），2-已收回（物品转回赠送人资产）")
+    private Integer returnStatus;
 
     @Schema(description = "赠送者用户ID")
     private String senderUserId;

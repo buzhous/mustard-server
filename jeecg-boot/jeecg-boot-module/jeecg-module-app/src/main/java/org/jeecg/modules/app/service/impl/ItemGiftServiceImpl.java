@@ -22,9 +22,13 @@ import org.jeecg.modules.app.bean.vo.gift.ItemGiftReceiveVO;
 import org.jeecg.modules.app.bean.vo.gift.ItemGiftReqVO;
 import org.jeecg.modules.app.bean.vo.gift.ItemGiftRspVO;
 import org.jeecg.modules.app.bean.vo.gift.ReceiveGiftReqVO;
+import org.jeecg.modules.app.constant.StationConstant;
 import org.jeecg.modules.app.constant.StorageInConstant;
 import org.jeecg.modules.app.entity.*;
 import org.jeecg.modules.app.entity.user.AppUser;
+import org.jeecg.modules.app.entity.warehouse.UserStationBind;
+import org.jeecg.modules.app.entity.warehouse.UserStorage;
+import org.jeecg.modules.app.entity.warehouse.UserVirtualStation;
 import org.jeecg.modules.app.mapper.ItemGiftMapper;
 import org.jeecg.modules.app.mapper.ItemGiftReceiveMapper;
 import org.jeecg.modules.app.mip.LineageService;
@@ -34,9 +38,13 @@ import org.jeecg.modules.app.service.IItemGiftService;
 import org.jeecg.modules.app.service.IItemInfoService;
 import org.jeecg.modules.app.service.IItemSyncService;
 import org.jeecg.modules.app.service.IItemUserInventoryService;
+import org.jeecg.modules.app.service.IUserStationBindService;
+import org.jeecg.modules.app.service.IUserStorageService;
+import org.jeecg.modules.app.service.IUserVirtualStationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -95,8 +103,21 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     @Autowired
     private IItemGiftService self;
 
-    /** 定向赠送待确认有效期（小时） */
-    private static final int PENDING_CONFIRM_HOURS = 72;
+    /** 主站点绑定：领取落仓优先默认主站点真实仓 + 默认实物仓校验（免确认改造 v1.4） */
+    @Lazy
+    @Autowired
+    private IUserStationBindService userStationBindService;
+
+    /** 自建真实仓：默认实物仓判定与领取落仓兜底 */
+    @Autowired
+    private IUserStorageService userStorageService;
+
+    /** 虚拟仓：无真实仓时领取落仓兜底（不存在自动初始化） */
+    @Autowired
+    private IUserVirtualStationService userVirtualStationService;
+
+    /** 领取有效期默认天数（指定/公开统一口径：validEndTime 未传时兜底 gmt_create + 7 天） */
+    private static final int GIFT_VALID_DAYS = 7;
 
     /** 批量响应上限 */
     private static final int BATCH_RESPOND_LIMIT = 20;
@@ -132,8 +153,8 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         if (itemFlowService.locked(reqVO.getItemId())) {
             throw new AppException(ExceptionEnum.ITEM_FLOW_OFFERED);
         }
-        // 待确认赠送锁：物品存在待确认单期间不可再次赠送（解锁依赖 接收/拒绝/撤回/过期翻转）
-        if (hasPendingConfirmLock(reqVO.getItemId())) {
+        // 托管锁：物品存在托管中（待领取）指定赠送单期间不可再次赠送（解锁依赖 领取/拒绝/撤回/过期翻转）
+        if (hasDirectGiftLock(reqVO.getItemId())) {
             throw new AppException(ExceptionEnum.ITEM_IN_TRANSIT);
         }
         ItemUserInventory inventory = itemUserInventoryService.queryUserItem(userId, reqVO.getItemId());
@@ -159,10 +180,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
         ItemGift itemGift = new ItemGift();
         itemGift.setGiftType(reqVO.getGiftType());
-        // 确认制：定向赠送创建后进入待确认，接收方响应后才转移；公开码赠送保持领取即确认
-        itemGift.setStatus(directGift
-                ? GiftStatusEnum.PENDING_CONFIRM.getCode()
-                : GiftStatusEnum.PENDING.getCode());
+        // 免确认：指定好友赠送创建即待领取（直达收件箱），公开码赠送保持领取即确认
+        itemGift.setStatus(GiftStatusEnum.PENDING.getCode());
+        itemGift.setReturnStatus(0);
         itemGift.setSenderUserId(userId);
         itemGift.setReceiverUserId(reqVO.getReceiverUserId());
         itemGift.setItemId(reqVO.getItemId());
@@ -176,16 +196,12 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         itemGift.setCreateTime(new Date());
         itemGift.setUpdateTime(new Date());
         itemGift.setValidStartTime(new Date());
-        itemGift.setValidEndTime(DateUtil.offsetDay(new Date(), 999));
-        if (directGift) {
-            // 待确认有效期 72h：过期惰性翻转退库存（P2 口径）
-            itemGift.setValidEndTime(DateUtil.offsetHour(new Date(), PENDING_CONFIRM_HOURS));
-        }
+        // 领取有效期：指定/公开统一开放配置，未传时兜底 gmt_create + 7 天（端上默认传 7 天）
+        itemGift.setValidEndTime(ObjectUtil.isNotEmpty(reqVO.getValidEndTime())
+                ? reqVO.getValidEndTime() : DateUtil.offsetDay(new Date(), GIFT_VALID_DAYS));
         if (GiftTypeEnum.PUBLIC.getCode() == reqVO.getGiftType()) {
             itemGift.setGiftCode(generateGiftCode());
             itemGift.setQrCode(generateQrCode(itemGift.getGiftCode()));
-            itemGift.setValidStartTime(new Date());
-            itemGift.setValidEndTime(reqVO.getValidEndTime());
             itemGift.setPerLimit(ObjectUtil.isEmpty(reqVO.getPerLimit()) ? 1 : reqVO.getPerLimit());
         }
 
@@ -227,7 +243,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
         ItemGiftRspVO rspVO = BeanUtil.copyProperties(itemGift, ItemGiftRspVO.class);
         if (directGift) {
-            // 确认制：响应携带状态/有效期/接收人昵称（App 成功反馈弹层使用）
+            // 免确认：响应携带状态/有效期/接收人昵称（App 成功反馈弹层使用）
             rspVO.setReceiverNickname(getDisplayNickname(appUserService.getById(itemGift.getReceiverUserId())));
         }
         return rspVO;
@@ -257,12 +273,11 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         }
 
         if (GiftStatusEnum.REJECTED.getCode() == itemGift.getStatus()) {
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+            throw new AppException(ExceptionEnum.GIFT_REJECTED);
         }
 
-        if (GiftStatusEnum.PENDING_CONFIRM.getCode() == itemGift.getStatus()) {
-            // 确认制：定向赠送待确认单必须走 respond 接口接收/拒绝，不可直接领取
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+        if (GiftStatusEnum.GIFT_FAILED.getCode() == itemGift.getStatus()) {
+            throw new AppException(ExceptionEnum.GIFT_FAILED);
         }
 
         if (GiftStatusEnum.FULL_RECEIVED.getCode() == itemGift.getStatus()) {
@@ -315,6 +330,19 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
 
+        // 实物校验（免确认改造 v1.4）：实物物品要求受赠人已设置默认实物仓。
+        // 实物等价判定口径：需真实仓落仓的物品视为实物（物品当前落于真实站点仓/自建真实仓）
+        if (isPhysicalItem(itemInfo) && !hasDefaultRealStorage(userId)) {
+            if (GiftTypeEnum.DIRECT.getCode() == itemGift.getGiftType()) {
+                // 指定单：整单赠送失败——独立事务置 7 + returnStatus=1（托管物退回赠送人收件箱），
+                // 与领取同一调用链内先行落库（不受外层事务回滚影响），失败单不再可领
+                self.markGiftFailed(itemGift.getId());
+                throw new AppException(ExceptionEnum.GIFT_RECEIVER_NO_DEFAULT_REAL_STORAGE);
+            }
+            // 公开单：仅该领取人报错，单据状态不变，其他用户可继续领取
+            throw new AppException(ExceptionEnum.GIFT_RECEIVER_NO_DEFAULT_REAL_STORAGE);
+        }
+
         // 口径（2026-12-08）：接收（含转赠回流）一律不跨单合并（物品赠出后可能被修改，
         // 内容以各实例为准）；仅同一赠送单多批领取合并到首批实例
         //（tbl_item_gift_receive.item_id 定位，数量累加、内容以首批为准）
@@ -330,6 +358,11 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             receiveInfo.setQuantity(receiveQuantity);
             receiveInfo.setCreateTime(new Date());
             receiveInfo.setUpdateTime(new Date());
+            if (GiftTypeEnum.DIRECT.getCode() == itemGift.getGiftType()) {
+                // 指定单整单领取直接入库受赠人仓：沿用建档落仓口径
+                //（优先默认主站点真实仓，其次默认自建真实仓，否则虚拟仓）
+                fillReceiverDefaultStation(receiveInfo, userId);
+            }
             itemInfoService.save(receiveInfo);
             heldItemId = String.valueOf(receiveInfo.getId());
 
@@ -464,7 +497,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.GIFT_NOT_BELONG_TO_USER);
         }
 
-        // 惰性过期翻转（待确认单到期先翻转退库存）
+        // 惰性过期翻转（到期先翻转 4 + 退回标记，撤回随报错终止）
         expireIfNeeded(itemGift);
 
         if (GiftStatusEnum.CANCELLED.getCode() == itemGift.getStatus()) {
@@ -477,22 +510,28 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
         if (GiftStatusEnum.REJECTED.getCode() == itemGift.getStatus()
                 || GiftStatusEnum.EXPIRED.getCode() == itemGift.getStatus()) {
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+            throw new AppException(ExceptionEnum.GIFT_STATUS_NOT_ALLOWED);
         }
 
-        // 停止领取（原子 CAS）：待领取/部分领取/待确认 → 已撤回。状态先翻转，
+        // 可撤回状态：指定赠送仅待领取（0）可整单撤回；公开赠送待领取（0）整单撤回、
+        // 部分领取（1）撤回剩余库存（部分领取仅公开赠送存在，指定单整单领取不经过此态）
+        boolean directGift = GiftTypeEnum.DIRECT.getCode() == itemGift.getGiftType();
+        List<Integer> cancellableStatuses = directGift
+                ? java.util.Collections.singletonList(GiftStatusEnum.PENDING.getCode())
+                : java.util.Arrays.asList(GiftStatusEnum.PENDING.getCode(),
+                        GiftStatusEnum.PARTIAL_RECEIVED.getCode());
+
+        // 停止领取（原子 CAS）：可撤回状态 → 已撤回。状态先翻转，
         // 领取接口按状态条件更新入账，翻转后任何并发领取均 0 行失败，
         // 保证撤回退库存与领取互斥（防止撤回与领取并发问题）
         boolean stopped = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
                 .eq(ItemGift::getId, giftId)
-                .in(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode(),
-                        GiftStatusEnum.PARTIAL_RECEIVED.getCode(),
-                        GiftStatusEnum.PENDING_CONFIRM.getCode())
+                .in(ItemGift::getStatus, cancellableStatuses)
                 .set(ItemGift::getStatus, GiftStatusEnum.CANCELLED.getCode())
                 .set(ItemGift::getCancelTime, new Date())
                 .set(ItemGift::getUpdateTime, new Date()));
         if (!stopped) {
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+            throw new AppException(ExceptionEnum.GIFT_STATUS_NOT_ALLOWED);
         }
 
         // 重读最新领取量（停止领取前已提交的领取需计入），退回剩余未领取库存
@@ -517,7 +556,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         // 口径：仅已领完(2)走本接口全额追回；部分领取(1)的撤回统一走 cancelGift
         //（撤回剩余未领取部分、已领保留，先翻转状态停止领取防并发）
         if (GiftStatusEnum.FULL_RECEIVED.getCode() != itemGift.getStatus()) {
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+            throw new AppException(ExceptionEnum.GIFT_STATUS_NOT_ALLOWED);
         }
         // 并发防护：条件更新翻转终态抢占处理权（防与领取/响应/二次撤回竞态）
         boolean locked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
@@ -527,7 +566,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 .set(ItemGift::getCancelTime, new Date())
                 .set(ItemGift::getUpdateTime, new Date()));
         if (!locked) {
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+            throw new AppException(ExceptionEnum.GIFT_STATUS_NOT_ALLOWED);
         }
 
         int revokeTotal = ObjectUtil.isEmpty(itemGift.getReceivedQuantity())
@@ -700,6 +739,13 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> respondGift(String giftId, String action, String userId) {
+        // 免确认改造：仅保留拒绝——指定赠送创建即待领取，领取直接走 receive 接口
+        if (!"reject".equals(action)) {
+            if ("accept".equals(action)) {
+                throw new AppException(ExceptionEnum.GIFT_RESPOND_ACCEPT_NOT_SUPPORTED);
+            }
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
+        }
         ItemGift itemGift = this.getById(giftId);
         if (ObjectUtil.isEmpty(itemGift)) {
             throw new AppException(ExceptionEnum.GIFT_NOT_EXIST);
@@ -709,41 +755,32 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.GIFT_NOT_BELONG_TO_USER);
         }
         if (itemGift.getGiftType() == null || GiftTypeEnum.DIRECT.getCode() != itemGift.getGiftType()) {
+            // 拒绝仅指定赠送存在（公开单无拒绝概念）
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
 
-        // 惰性过期翻转（72h 未响应 → EXPIRED + 退库存）
+        // 惰性过期翻转（到期未领取 → EXPIRED + 退回标记，拒绝随报错终止）
         expireIfNeeded(itemGift);
 
-        // 并发防护：条件更新抢占处理权（接收 vs 撤回 vs 过期 vs 拒绝 竞态）
-        // accept：状态 5→0（确认通过转为待领取），随后 receiveGift 全额入账推进到 2；
-        // reject：状态 5→6（终态翻转即停止领取/撤回/过期路径，保证退库存单边执行）；
-        // 条件更新失败即状态已被其他事务变更
-        boolean locked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+        // 并发防护：条件更新抢占处理权（领取 vs 撤回 vs 过期 vs 拒绝 竞态）
+        // 仅未被领取过（status=0）可拒：整单退回托管——置 6 + returnStatus=1
+        //（托管剩余物保持托管，进赠送人收件箱待收回，不直接回资产，由 claim-return 显式闭环）；
+        // 条件更新失败即状态已被其他事务变更（已领取/已撤回/已过期均不可拒）
+        boolean rejected = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
                 .eq(ItemGift::getId, giftId)
-                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING_CONFIRM.getCode())
-                .set(ItemGift::getStatus, "accept".equals(action)
-                        ? GiftStatusEnum.PENDING.getCode() : GiftStatusEnum.REJECTED.getCode())
+                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode())
+                .set(ItemGift::getStatus, GiftStatusEnum.REJECTED.getCode())
+                .set(ItemGift::getReturnStatus, 1)
                 .set(ItemGift::getUpdateTime, new Date()));
-        if (!locked) {
-            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+        if (!rejected) {
+            throw new AppException(ExceptionEnum.GIFT_REJECT_NOT_ALLOWED);
         }
 
-        if ("accept".equals(action)) {
-            // 接收：复用领取内核（全额入账 + 账本 + 实物生成发运单待寄送）
-            ReceiveGiftReqVO reqVO = new ReceiveGiftReqVO();
-            reqVO.setGiftId(giftId);
-            return receiveGift(reqVO, userId);
-        }
-        if ("reject".equals(action)) {
-            // 拒绝：退回库存解锁 + 终态 REJECTED（不补账，与 cancelGift 口径一致 P5）
-            returnRemainingStock(itemGift);
-            Map<String, Object> data = new HashMap<>();
-            data.put("giftId", giftId);
-            data.put("status", GiftStatusEnum.REJECTED.getCode());
-            return data;
-        }
-        throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
+        Map<String, Object> data = new HashMap<>();
+        data.put("giftId", giftId);
+        data.put("status", GiftStatusEnum.REJECTED.getCode());
+        data.put("returnStatus", 1);
+        return data;
     }
 
     @Override
@@ -754,7 +791,11 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         if (giftIds.size() > BATCH_RESPOND_LIMIT) {
             throw new AppException(ExceptionEnum.GIFT_RECEIVE_LIMIT_EXCEEDED);
         }
-        if (!"accept".equals(action) && !"reject".equals(action)) {
+        // 免确认改造：批量响应仅支持拒绝（accept 已随确认制下线）
+        if (!"reject".equals(action)) {
+            if ("accept".equals(action)) {
+                throw new AppException(ExceptionEnum.GIFT_RESPOND_ACCEPT_NOT_SUPPORTED);
+            }
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
         List<Map<String, Object>> results = new ArrayList<>();
@@ -765,7 +806,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 // 逐条独立事务：单条失败不影响其余（self 代理触发 @Transactional）
                 Map<String, Object> data = self.respondGift(giftId, action, userId);
                 item.put("success", true);
-                item.put("status", data.getOrDefault("status", GiftStatusEnum.FULL_RECEIVED.getCode()));
+                item.put("status", data.getOrDefault("status", GiftStatusEnum.REJECTED.getCode()));
             } catch (Exception e) {
                 item.put("success", false);
                 item.put("message", e.getMessage());
@@ -779,7 +820,8 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     public boolean expireIfNeeded(ItemGift gift) {
         if (gift == null
                 || gift.getStatus() == null
-                || GiftStatusEnum.PENDING_CONFIRM.getCode() != gift.getStatus()
+                || (GiftStatusEnum.PENDING.getCode() != gift.getStatus()
+                        && GiftStatusEnum.PARTIAL_RECEIVED.getCode() != gift.getStatus())
                 || gift.getValidEndTime() == null) {
             return false;
         }
@@ -787,38 +829,126 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         if (!now.after(gift.getValidEndTime())) {
             return false;
         }
-        // 条件更新翻转：并发下仅一个事务翻转成功，成功者负责退库存（避免重复退回）
-        boolean flipped = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+        // 条件更新翻转：并发下仅一个事务翻转成功（避免重复标记退回）。
+        // 0/1 态必有剩余托管：置 4 同时标记 returnStatus=1（退回赠送人收件箱待收回），
+        // 托管物保持托管不直接回资产，由赠送人 claim-return 显式闭环
+        return this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
                 .eq(ItemGift::getId, gift.getId())
-                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING_CONFIRM.getCode())
+                .in(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode(),
+                        GiftStatusEnum.PARTIAL_RECEIVED.getCode())
                 .set(ItemGift::getStatus, GiftStatusEnum.EXPIRED.getCode())
+                .set(ItemGift::getReturnStatus, 1)
                 .set(ItemGift::getUpdateTime, now));
-        if (flipped) {
-            returnRemainingStock(gift);
-        }
-        return flipped;
     }
 
     @Override
-    public boolean hasPendingConfirmLock(String itemId) {
+    public boolean hasDirectGiftLock(String itemId) {
         if (ObjectUtil.isEmpty(itemId)) {
             return false;
         }
         Long count = this.lambdaQuery()
                 .eq(ItemGift::getItemId, itemId)
-                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING_CONFIRM.getCode())
+                .eq(ItemGift::getGiftType, GiftTypeEnum.DIRECT.getCode())
+                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode())
                 .count();
         return count != null && count > 0;
     }
 
     @Override
-    public long countPendingConfirm(String receiverUserId) {
+    public long countPendingReceive(String receiverUserId) {
         Long count = this.lambdaQuery()
                 .eq(ItemGift::getReceiverUserId, receiverUserId)
                 .eq(ItemGift::getGiftType, GiftTypeEnum.DIRECT.getCode())
-                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING_CONFIRM.getCode())
+                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode())
                 .count();
         return count == null ? 0 : count;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void markGiftFailed(String giftId) {
+        // 条件更新抢占：仅待领取可置失败（并发下已被领取/拒绝/过期翻转则 0 行 → 外层报状态错误）
+        boolean marked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+                .eq(ItemGift::getId, giftId)
+                .eq(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode())
+                .set(ItemGift::getStatus, GiftStatusEnum.GIFT_FAILED.getCode())
+                // 整单托管退回：托管剩余物进赠送人收件箱待收回，由 claim-return 显式闭环
+                .set(ItemGift::getReturnStatus, 1)
+                .set(ItemGift::getUpdateTime, new Date()));
+        if (!marked) {
+            throw new AppException(ExceptionEnum.GIFT_STATUS_NOT_ALLOWED);
+        }
+    }
+
+    @Override
+    public int expireOverdueGifts() {
+        Date now = new Date();
+        List<ItemGift> overdueGifts = this.lambdaQuery()
+                .in(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode(),
+                        GiftStatusEnum.PARTIAL_RECEIVED.getCode())
+                .lt(ItemGift::getValidEndTime, now)
+                .list();
+        int count = 0;
+        for (ItemGift gift : overdueGifts) {
+            // 逐条条件更新翻转：与领取懒校验/撤回/拒绝并发安全，仅一个事务翻转成功
+            if (expireIfNeeded(gift)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> claimReturn(String giftId, String userId) {
+        ItemGift itemGift = this.getById(giftId);
+        if (ObjectUtil.isEmpty(itemGift)) {
+            throw new AppException(ExceptionEnum.GIFT_NOT_EXIST);
+        }
+        // 仅赠送人本人可收回退回物
+        if (!userId.equals(itemGift.getSenderUserId())) {
+            throw new AppException(ExceptionEnum.GIFT_RETURN_NOT_ALLOWED);
+        }
+        Integer returnStatus = itemGift.getReturnStatus();
+        if (returnStatus == null || returnStatus != 1) {
+            if (returnStatus != null && returnStatus == 2) {
+                // 幂等：已收回（2）重复调用直接返回成功，不重复入库
+                return buildClaimReturnData(itemGift);
+            }
+            throw new AppException(ExceptionEnum.GIFT_RETURN_NOT_ALLOWED);
+        }
+        // 条件更新抢占：returnStatus 1→2（防并发重复入库），成功者执行托管物转回
+        boolean claimed = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+                .eq(ItemGift::getId, giftId)
+                .eq(ItemGift::getReturnStatus, 1)
+                .set(ItemGift::getReturnStatus, 2)
+                .set(ItemGift::getUpdateTime, new Date()));
+        if (!claimed) {
+            // 并发下另一请求已完成收回：幂等返回成功
+            return buildClaimReturnData(this.getById(giftId));
+        }
+        // 托管剩余物转回赠送人资产（复用退回入库逻辑：库存/sync/档案数量回补）
+        returnRemainingStock(itemGift);
+        return buildClaimReturnData(itemGift);
+    }
+
+    /**
+     * claim-return 响应组装：与 receive 响应结构对齐（shipRecordId/shipDepositNo 恒为 null，
+     * 退回不走发运单），附加入库物品信息（itemId/quantity/itemInfo）供端上重建本地物品
+     */
+    private Map<String, Object> buildClaimReturnData(ItemGift itemGift) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("giftId", itemGift.getId());
+        data.put("returnStatus", 2);
+        data.put("shipRecordId", null);
+        data.put("shipDepositNo", null);
+        // 入库实例：退回合并回赠送人原实例（itemId 即赠送单原物品）
+        data.put("itemId", itemGift.getItemId());
+        ItemSync senderSync = itemSyncService.getItemSyncByItemIdAndUserId(
+                itemGift.getItemId(), itemGift.getSenderUserId());
+        data.put("quantity", senderSync == null ? null : senderSync.getQuantity());
+        data.put("itemInfo", itemInfoService.getById(itemGift.getItemId()));
+        return data;
     }
 
     @Override
@@ -851,6 +981,60 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         info.setQuantity(Math.max(newQuantity, 0));
         info.setUpdateTime(new Date());
         itemInfoService.updateById(info);
+    }
+
+    /** 实物判定（等价口径）：需真实仓落仓的物品视为实物——物品当前落于真实站点仓/自建真实仓；虚拟仓为虚拟物品 */
+    private boolean isPhysicalItem(ItemInfo itemInfo) {
+        return itemInfo != null && itemInfo.getStationType() != null
+                && (StationConstant.STATION_TYPE_REAL == itemInfo.getStationType()
+                        || StationConstant.STATION_TYPE_STORAGE == itemInfo.getStationType());
+    }
+
+    /**
+     * 受赠人默认实物仓判定：主站点绑定（is_default=1 且已绑定）或默认自建真实仓（isDefault=1）任一存在
+     */
+    private boolean hasDefaultRealStorage(String userId) {
+        Long bindCount = userStationBindService.count(new LambdaQueryWrapper<UserStationBind>()
+                .eq(UserStationBind::getUserId, userId)
+                .eq(UserStationBind::getIsDefault, StationConstant.IS_DEFAULT_YES)
+                .eq(UserStationBind::getStatus, StationConstant.BIND_STATUS_BOUND));
+        if (bindCount != null && bindCount > 0) {
+            return true;
+        }
+        Long storageCount = userStorageService.count(new LambdaQueryWrapper<UserStorage>()
+                .eq(UserStorage::getUserId, userId)
+                .eq(UserStorage::getIsDefault, StationConstant.IS_DEFAULT_YES));
+        return storageCount != null && storageCount > 0;
+    }
+
+    /**
+     * 领取落仓（指定单整单入库口径）：优先默认主站点真实仓，其次默认自建真实仓，否则虚拟仓
+     * （沿用建档落仓逻辑 ItemInfoServiceImpl#fillDefaultStation 的「优先主站点」次序）
+     */
+    private void fillReceiverDefaultStation(ItemInfo receiveInfo, String receiverUserId) {
+        UserStationBind defaultBind = userStationBindService.getOne(new LambdaQueryWrapper<UserStationBind>()
+                .eq(UserStationBind::getUserId, receiverUserId)
+                .eq(UserStationBind::getIsDefault, StationConstant.IS_DEFAULT_YES)
+                .eq(UserStationBind::getStatus, StationConstant.BIND_STATUS_BOUND)
+                .last("limit 1"), false);
+        if (defaultBind != null) {
+            receiveInfo.setStationId(defaultBind.getStationId());
+            receiveInfo.setStationType(StationConstant.STATION_TYPE_REAL);
+            return;
+        }
+        UserStorage defaultStorage = userStorageService.getOne(new LambdaQueryWrapper<UserStorage>()
+                .eq(UserStorage::getUserId, receiverUserId)
+                .eq(UserStorage::getIsDefault, StationConstant.IS_DEFAULT_YES)
+                .last("limit 1"), false);
+        if (defaultStorage != null) {
+            receiveInfo.setStationId(defaultStorage.getId());
+            receiveInfo.setStationType(StationConstant.STATION_TYPE_STORAGE);
+            return;
+        }
+        // 无真实仓时落入虚拟仓（不存在则自动初始化）
+        UserVirtualStation virtual = userVirtualStationService.ensureUserVirtualStation(receiverUserId);
+        receiveInfo.setStationId(virtual.getId());
+        receiveInfo.setStationType(StationConstant.STATION_TYPE_VIRTUAL);
     }
 
     private void returnRemainingStock(ItemGift itemGift) {
@@ -897,30 +1081,52 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
     @Override
     public Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type) {
-        return queryGiftList(page, userId, type, null);
+        return queryGiftList(page, userId, type, null, null);
     }
 
     @Override
     public Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type, Integer status) {
+        return queryGiftList(page, userId, type, status, null);
+    }
+
+    @Override
+    public Page<ItemGiftListVO> queryGiftList(Page<ItemGift> page, String userId, Integer type, Integer status,
+                                              Integer returnStatus) {
         LambdaQueryWrapper<ItemGift> queryWrapper = new LambdaQueryWrapper<>();
 
-        // 收件箱：仅待确认的定向赠送（过滤掉公开领取记录）
+        // 收件箱待领取聚合：定向赠送且指定状态（type=2&status=0，过滤掉公开领取记录）
         if (type != null && type == 2 && status != null) {
             queryWrapper.eq(ItemGift::getReceiverUserId, userId)
                     .eq(ItemGift::getGiftType, GiftTypeEnum.DIRECT.getCode())
-                    .eq(ItemGift::getStatus, status)
-                    .orderByDesc(ItemGift::getCreateTime);
+                    .eq(ItemGift::getStatus, status);
+            if (returnStatus != null) {
+                queryWrapper.eq(ItemGift::getReturnStatus, returnStatus);
+            }
+            queryWrapper.orderByDesc(ItemGift::getCreateTime);
             Page<ItemGift> resultPage = this.page(page, queryWrapper);
             return buildGiftListVOPage(resultPage);
         }
 
         if (type != null && type == 1) {
-            // 我送出的
+            // 我送出的：配合 status/returnStatus 过滤可拉取退回待收回聚合
+            //（如 type=1&status=6&returnStatus=1 被拒退回 / status=4 过期退回 / status=7 赠送失败退回）
             queryWrapper.eq(ItemGift::getSenderUserId, userId);
+            if (status != null) {
+                queryWrapper.eq(ItemGift::getStatus, status);
+            }
+            if (returnStatus != null) {
+                queryWrapper.eq(ItemGift::getReturnStatus, returnStatus);
+            }
         } else if (type != null && type == 2) {
-            // 我收到的：定向赠送给我的 + 我领取过的赠送（领取明细反查，含公开赠送多人领取）
-            queryWrapper.and(w -> w.eq(ItemGift::getReceiverUserId, userId)
-                    .eq(ItemGift::getGiftType, GiftTypeEnum.DIRECT.getCode()));
+            // 我收到的：定向赠送给我的 + 我领取过的赠送（领取明细反查，含公开赠送多人领取）；
+            // returnStatus 需分别并入两个 OR 分支，避免 AND/OR 优先级歧义
+            queryWrapper.and(w -> {
+                w.eq(ItemGift::getReceiverUserId, userId)
+                        .eq(ItemGift::getGiftType, GiftTypeEnum.DIRECT.getCode());
+                if (returnStatus != null) {
+                    w.eq(ItemGift::getReturnStatus, returnStatus);
+                }
+            });
             LambdaQueryWrapper<ItemGiftReceive> receiveWrapper = new LambdaQueryWrapper<>();
             receiveWrapper.eq(ItemGiftReceive::getUserId, userId);
             List<ItemGiftReceive> receiveList = itemGiftReceiveMapper.selectList(receiveWrapper);
@@ -930,8 +1136,16 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                     .distinct()
                     .collect(Collectors.toList());
             if (CollectionUtil.isNotEmpty(receivedGiftIds)) {
-                queryWrapper.or(w -> w.in(ItemGift::getId, receivedGiftIds));
+                if (returnStatus != null) {
+                    queryWrapper.or(w -> w.in(ItemGift::getId, receivedGiftIds)
+                            .eq(ItemGift::getReturnStatus, returnStatus));
+                } else {
+                    queryWrapper.or(w -> w.in(ItemGift::getId, receivedGiftIds));
+                }
             }
+        } else if (returnStatus != null) {
+            // 未指定类型：全量按退回子状态过滤
+            queryWrapper.eq(ItemGift::getReturnStatus, returnStatus);
         }
 
         queryWrapper.orderByDesc(ItemGift::getCreateTime);

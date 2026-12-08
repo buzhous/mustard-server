@@ -10,8 +10,8 @@ public enum GiftStatusEnum {
     FULL_RECEIVED(2, "已领完"),
     CANCELLED(3, "已撤回"),
     EXPIRED(4, "已过期"),
-    PENDING_CONFIRM(5, "待确认"),
     REJECTED(6, "已拒绝"),
+    GIFT_FAILED(7, "赠送失败"),
     ;
 
     private int code;

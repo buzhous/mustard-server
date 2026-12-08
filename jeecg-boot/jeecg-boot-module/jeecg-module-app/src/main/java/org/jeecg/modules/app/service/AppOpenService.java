@@ -456,12 +456,12 @@ public class AppOpenService {
                 fields.add(f);
             }
         }
-        // 流转锁复核：锁定期拒编辑（D1 定向流转）；待确认赠送锁复核（T7）
+        // 流转锁复核：锁定期拒编辑（D1 定向流转）；托管赠送锁复核（T7）
         if (itemFlowService.locked(String.valueOf(exists.getId()))) {
             return Result.error(409, "物品正在流转中（存在待响应要约），暂不可编辑");
         }
-        if (itemGiftService.hasPendingConfirmLock(String.valueOf(exists.getId()))) {
-            return Result.error(409, "物品存在待确认赠送，暂不可编辑");
+        if (itemGiftService.hasDirectGiftLock(String.valueOf(exists.getId()))) {
+            return Result.error(409, "物品存在托管中的赠送，暂不可编辑");
         }
         // MIP 写入链：enrich → identity 同步 → 全量校验（422 对齐新增）
         String fieldsJson = MipWriteSupport.enrich(fields.toJSONString());
@@ -612,12 +612,12 @@ public class AppOpenService {
         if (exists == null) {
             return Result.error(404, "物品不存在或不在凭据数据范围内");
         }
-        // 流转锁复核：锁定期拒删除（D1 定向流转）；待确认赠送锁复核（T7）
+        // 流转锁复核：锁定期拒删除（D1 定向流转）；托管赠送锁复核（T7）
         if (itemFlowService.locked(String.valueOf(exists.getId()))) {
             return Result.error(409, "物品正在流转中（存在待响应要约），暂不可删除");
         }
-        if (itemGiftService.hasPendingConfirmLock(String.valueOf(exists.getId()))) {
-            return Result.error(409, "物品存在待确认赠送，暂不可删除");
+        if (itemGiftService.hasDirectGiftLock(String.valueOf(exists.getId()))) {
+            return Result.error(409, "物品存在托管中的赠送，暂不可删除");
         }
         // 库存记录移除（存在才删）
         org.jeecg.modules.app.entity.ItemUserInventory inventory =
@@ -657,12 +657,12 @@ public class AppOpenService {
         if (item == null) {
             return Result.error(404, "item not found");
         }
-        // 流转锁复核：锁定期拒赠送（preview 一并拦截，避免用户确认后才撞锁）；待确认赠送锁复核（T7）
+        // 流转锁复核：锁定期拒赠送（preview 一并拦截，避免用户确认后才撞锁）；托管赠送锁复核（T7）
         if (itemFlowService.locked(String.valueOf(item.getId()))) {
             return Result.error(409, "物品正在流转中（存在待响应要约），暂不可赠送");
         }
-        if (itemGiftService.hasPendingConfirmLock(String.valueOf(item.getId()))) {
-            return Result.error(409, "物品存在待确认赠送，暂不可赠送");
+        if (itemGiftService.hasDirectGiftLock(String.valueOf(item.getId()))) {
+            return Result.error(409, "物品存在托管中的赠送，暂不可赠送");
         }
         String token = IdUtil.fastSimpleUUID();
         JSONObject payload = new JSONObject(true);

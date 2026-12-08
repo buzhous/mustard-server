@@ -589,8 +589,8 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         if (count != null && count > 0) {
             return true;
         }
-        // 待确认赠送锁：物品存在待确认单期间不可转入/移库（T7）
-        return itemGiftService.hasPendingConfirmLock(itemId);
+        // 托管赠送锁：物品存在托管中（待领取）指定赠送单期间不可转入/移库（T7）
+        return itemGiftService.hasDirectGiftLock(itemId);
     }
 
     // ==================== 私有 ====================
