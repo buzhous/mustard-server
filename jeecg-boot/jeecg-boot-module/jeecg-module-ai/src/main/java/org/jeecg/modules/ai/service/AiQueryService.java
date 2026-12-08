@@ -536,7 +536,6 @@ public class AiQueryService {
         for (AiItemRow item : result.getRecords()) {
             JSONObject row = new JSONObject(true);
             row.put("itemId", String.valueOf(item.getId()));
-            row.put("oriId", item.getOriId());
             row.put("name", item.getName());
             row.put("category", displayCategory(item.getCategory(), categoryNames));
             row.put("icon", item.getIcon());
@@ -838,7 +837,6 @@ public class AiQueryService {
 
         JSONObject item = new JSONObject(true);
         item.put("itemId", String.valueOf(row.getId()));
-        item.put("oriId", row.getOriId());
         item.put("name", row.getName());
         item.put("category", displayCategory(row.getCategory(), categoryNames(categories)));
         item.put("icon", row.getIcon());
@@ -954,7 +952,7 @@ public class AiQueryService {
         }
     }
 
-    /** 注入第二段的结果 JSON：剥离 icon/oriId 等展示字段，减少上下文噪音 */
+    /** 注入第二段的结果 JSON：剥离 icon 等展示字段，减少上下文噪音 */
     private String answerJson(JSONObject card) {
         JSONObject copy = new JSONObject(true);
         copy.putAll(card);
@@ -966,7 +964,6 @@ public class AiQueryService {
                 JSONObject c = new JSONObject(true);
                 c.putAll(it);
                 c.remove("icon");
-                c.remove("oriId");
                 slim.add(c);
             }
             copy.put("items", slim);

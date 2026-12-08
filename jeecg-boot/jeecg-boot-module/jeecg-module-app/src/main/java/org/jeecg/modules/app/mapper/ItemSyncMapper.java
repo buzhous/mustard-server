@@ -28,7 +28,7 @@ public interface ItemSyncMapper extends BaseMapper<ItemSync> {
     /**
      * 软墓碑内容清除（彻底删除/回收站过期由物理硬删改为内容清除）：
      * 物理硬删会使删除广播载体消失，他端离线设备永远感知不到物品已被彻底删除（幽灵残留）。
-     * 清空全部内容列（隐私收敛），保留 ori_id/user_id/item_id/status 供 needDeleteList 持续广播；
+     * 清空全部内容列（隐私收敛），保留 local_id/user_id/item_id/status 供 needDeleteList 持续广播；
      * fields 置 '[]'（非空串）以通过增量拉取的空骨架行过滤，保证墓碑继续被广播。
      * 仅已销毁（status=3）行可清除，重复执行幂等。
      *
@@ -37,8 +37,8 @@ public interface ItemSyncMapper extends BaseMapper<ItemSync> {
     @Update("UPDATE tbl_item_sync SET name = NULL, icon = NULL, quantity = 0, level = 0, "
             + "price = 0, description = NULL, sort = 0, fields = '[]', extend_data = NULL, "
             + "attributes = NULL, tags = NULL, update_time = NOW(3) "
-            + "WHERE ori_id = #{oriId} AND user_id = #{userId} AND item_id = #{itemId} AND status = #{status}")
-    int markPurgedIfDestroyed(@Param("oriId") String oriId, @Param("userId") String userId,
+            + "WHERE local_id = #{localId} AND user_id = #{userId} AND item_id = #{itemId} AND status = #{status}")
+    int markPurgedIfDestroyed(@Param("localId") String localId, @Param("userId") String userId,
                               @Param("itemId") String itemId, @Param("status") Integer status);
 
     /**

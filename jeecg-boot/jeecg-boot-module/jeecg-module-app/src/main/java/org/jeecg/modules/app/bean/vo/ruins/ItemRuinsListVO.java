@@ -21,7 +21,7 @@ public class ItemRuinsListVO implements Serializable {
     private static final long serialVersionUID = 1L;
 
     @Schema(description = "初始ID")
-    private String oriId;
+    private String localId;
 
     @Schema(description = "殷墟记录主键ID（拾取入参 ruinsId）")
     private String ruinsId;

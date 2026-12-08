@@ -141,8 +141,10 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         if (isItemLocked(reqVO.getItemId())) {
             throw new AppException(ExceptionEnum.ITEM_IN_TRANSIT);
         }
-        ItemSync itemSync = itemSyncService.getItemSyncByOriIdAndUserId(reqVO.getOriId(), userId);
-        if (itemSync == null || !Objects.equals(itemSync.getItemId(), reqVO.getItemId())
+        // 新口径：以 itemId+userId 定位同步行（localId 仅首传关联使用，不再由客户端传入；
+        // 转入单落库的 localId 从同步行内取，保持血缘链完整）
+        ItemSync itemSync = itemSyncService.getItemSyncByItemIdAndUserId(reqVO.getItemId(), userId);
+        if (itemSync == null
                 || (itemSync.getStatus() != null && itemSync.getStatus() != SyncStatusEnum.SUCCESS.getCode())) {
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
@@ -154,7 +156,7 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         ItemStorageIn record = new ItemStorageIn()
                 .setUserId(userId)
                 .setItemId(reqVO.getItemId())
-                .setOriId(itemSync.getOriId())
+                .setLocalId(itemSync.getLocalId())
                 .setInventoryId(inventory.getId())
                 .setQuantity(inventory.getQuantity())
                 .setBizType(StorageInConstant.BIZ_TRANSFER_IN)
@@ -604,14 +606,14 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
 
     /**
      * 签收迁实体仓的目标实例：赠送发运单迁接收方专属实例（2026-12-07 口径：itemId 唯一归持有者
-     * 维护，领取时接收方已生成自己的 itemId，oriId 保持血缘）；非赠送普通移库迁原实例
+     * 维护，领取时接收方已生成自己的 itemId，localId 保持血缘）；非赠送普通移库迁原实例
      */
     private String resolveMoveItemId(ItemStorageIn record) {
         if (StrUtil.isBlank(record.getGiftId())) {
             return record.getItemId();
         }
-        ItemSync receiverSync = itemSyncService.getItemSyncByOriIdAndUserId(
-                record.getOriId(), record.getReceiverUserId());
+        ItemSync receiverSync = itemSyncService.getItemSyncByLocalIdAndUserId(
+                record.getLocalId(), record.getReceiverUserId());
         return receiverSync == null || StrUtil.isBlank(receiverSync.getItemId())
                 ? record.getItemId() : receiverSync.getItemId();
     }
@@ -700,7 +702,7 @@ public class ItemStorageInServiceImpl extends ServiceImpl<ItemStorageInMapper, I
         }
         Map<String, ItemSync> syncMap = new HashMap<>();
         for (ItemStorageIn record : records) {
-            ItemSync sync = itemSyncService.getItemSyncByOriIdAndUserId(record.getOriId(), record.getUserId());
+            ItemSync sync = itemSyncService.getItemSyncByLocalIdAndUserId(record.getLocalId(), record.getUserId());
             if (sync != null) {
                 syncMap.put(record.getId(), sync);
             }

@@ -19,6 +19,8 @@ scope: readonly readwrite
 
 数据范围仅限凭据绑定的用户物品。scope 默认 `readonly`，写接口需在 App 授权页开通「读写」。
 
+**localId 口径**：物品定位一律使用服务端 `itemId`；`localId` 仅在物品首次入库（open 平台入库时由服务端生成）与账本/血缘事件中作为关联锚点出现，后续查询、编辑、删除、赠送、流转等所有操作均以 `itemId` 定位，调用方无需传也无需保存 `localId`。
+
 ## 只读接口（readonly 即可）
 
 | 接口 | 说明 |
@@ -88,7 +90,7 @@ curl -X POST 'https://api.example.com/api/app/open/item/delete' \
   -d '{"itemId": "物品ID"}'
 ```
 
-- **高危不可恢复**：删除物品记录与库存记录，返回 `{itemId, oriId, deleted:true}`；
+- **高危不可恢复**：删除物品记录与库存记录，返回 `{itemId, localId, deleted:true}`；
 - 账本追加 `recycle` 事件（历史保留，账本链可追溯该物品全生命周期）；
 - 幂等键 24h 回放首次响应（重复删除返回首次的 deleted:true）。
 

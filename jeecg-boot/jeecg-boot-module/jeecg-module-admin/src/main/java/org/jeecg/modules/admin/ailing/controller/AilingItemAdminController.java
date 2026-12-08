@@ -49,13 +49,13 @@ public class AilingItemAdminController {
                           @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") Date createTimeEnd,
                           @RequestParam(name = "source", required = false) String source,
                           @RequestParam(name = "uid", required = false) String uid,
-                          @RequestParam(name = "oriId", required = false) String oriId,
+                          @RequestParam(name = "localId", required = false) String localId,
                           @RequestParam(name = "orderBy", required = false) String orderBy,
                           @RequestParam(name = "orderDir", required = false) String orderDir,
                           @RequestParam(name = "pageNo", defaultValue = "1") long pageNo,
                           @RequestParam(name = "pageSize", defaultValue = "10") long pageSize) {
         return Result.ok(ailingItemAdminService.list(view, itemId, keyword, category, tag, level, status,
-                stationId, priceMin, priceMax, createTimeStart, createTimeEnd, source, uid, oriId,
+                stationId, priceMin, priceMax, createTimeStart, createTimeEnd, source, uid, localId,
                 orderBy, orderDir, pageNo, pageSize));
     }
 

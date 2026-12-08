@@ -17,8 +17,8 @@ public class MakeSyncIdRspVO implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    @Schema(description = "原始Id")
-    private String oriId;
+    @Schema(description = "物品初始Id")
+    private String localId;
 
     @Schema(description = "物品Id")
     private String itemId;

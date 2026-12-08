@@ -22,13 +22,13 @@ public interface RuinsOfficialMapper {
     String findOfficialUserId();
 
     @Insert("INSERT INTO tbl_item_info "
-            + "(id, create_time, update_time, user_id, station_id, station_type, ori_id, name, icon, quantity, "
+            + "(id, create_time, update_time, user_id, station_id, station_type, local_id, name, icon, quantity, "
             + " level, category, price, description, sort, status, source, attributes, tags, fields, extend_data) "
-            + "VALUES (#{id}, NOW(), NOW(), #{userId}, '', 1, #{oriId}, #{name}, #{icon}, 1, "
+            + "VALUES (#{id}, NOW(), NOW(), #{userId}, '', 1, #{localId}, #{name}, #{icon}, 1, "
             + " #{level}, '', #{price}, #{description}, 0, 1, 'admin', NULL, #{tags}, #{fields}, '{\"notes\":[]}')")
     int insertItemInfo(@Param("id") String id,
                        @Param("userId") String userId,
-                       @Param("oriId") String oriId,
+                       @Param("localId") String localId,
                        @Param("name") String name,
                        @Param("icon") String icon,
                        @Param("level") Integer level,
@@ -38,13 +38,13 @@ public interface RuinsOfficialMapper {
                        @Param("fields") String fields);
 
     @Insert("INSERT INTO tbl_item_sync "
-            + "(id, create_time, update_time, user_id, ori_id, item_id, inventory_id, category_id, "
+            + "(id, create_time, update_time, user_id, local_id, item_id, inventory_id, category_id, "
             + " name, icon, quantity, level, price, description, sort, status, fields, extend_data, attributes, tags, version, sync_status) "
-            + "VALUES (#{id}, NOW(), NOW(), #{userId}, #{oriId}, #{itemId}, #{inventoryId}, '', "
+            + "VALUES (#{id}, NOW(), NOW(), #{userId}, #{localId}, #{itemId}, #{inventoryId}, '', "
             + " #{name}, #{icon}, 1, #{level}, #{price}, #{description}, 0, 1, #{fields}, '{\"notes\":[]}', NULL, #{tags}, 1, 1)")
     int insertItemSync(@Param("id") String id,
                        @Param("userId") String userId,
-                       @Param("oriId") String oriId,
+                       @Param("localId") String localId,
                        @Param("itemId") String itemId,
                        @Param("inventoryId") String inventoryId,
                        @Param("name") String name,
@@ -64,12 +64,12 @@ public interface RuinsOfficialMapper {
 
     /** 官方物品分页（仅未丢弃：排除存在 status=0 殷墟记录的物品，在殷墟的由「殷墟管理」维护；支持名称/等级过滤） */
     @Select("<script>"
-            + "SELECT i.id AS itemId, i.ori_id AS oriId, i.name, i.icon AS cover, i.level, i.quantity, "
+            + "SELECT i.id AS itemId, i.local_id AS localId, i.name, i.icon AS cover, i.level, i.quantity, "
             + " i.price, i.description, i.tags, i.fields, i.create_time AS createTime, "
             + " 0 AS activeShelfCount, "
-            + " (SELECT COUNT(*) FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 1) AS pickedCount "
+            + " (SELECT COUNT(*) FROM tbl_item_ruins r WHERE r.local_id = i.local_id AND r.status = 1) AS pickedCount "
             + "FROM tbl_item_info i WHERE i.user_id = #{userId} AND i.status = 1 "
-            + " AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0) "
+            + " AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.local_id = i.local_id AND r.status = 0) "
             + "<if test='keyword != null and keyword != \"\"'> AND i.name LIKE CONCAT('%', #{keyword}, '%')</if>"
             + "<if test='level != null'> AND i.level = #{level}</if>"
             + " ORDER BY i.create_time DESC LIMIT #{offset}, #{size}"
@@ -82,7 +82,7 @@ public interface RuinsOfficialMapper {
 
     @Select("<script>"
             + "SELECT COUNT(*) FROM tbl_item_info i WHERE i.user_id = #{userId} AND i.status = 1 "
-            + " AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.ori_id = i.ori_id AND r.status = 0) "
+            + " AND NOT EXISTS (SELECT 1 FROM tbl_item_ruins r WHERE r.local_id = i.local_id AND r.status = 0) "
             + "<if test='keyword != null and keyword != \"\"'> AND i.name LIKE CONCAT('%', #{keyword}, '%')</if>"
             + "<if test='level != null'> AND i.level = #{level}</if>"
             + "</script>")
@@ -91,20 +91,20 @@ public interface RuinsOfficialMapper {
                       @Param("level") Integer level);
 
     /** 官方物品详情（上架/下架/删除前校验取数） */
-    @Select("SELECT id, ori_id AS oriId, name, icon, level, quantity, price, description, fields, tags, extend_data "
+    @Select("SELECT id, local_id AS localId, name, icon, level, quantity, price, description, fields, tags, extend_data "
             + "FROM tbl_item_info WHERE id = #{itemId} AND user_id = #{userId} AND status = 1 LIMIT 1")
     Map<String, Object> selectLibraryItem(@Param("itemId") String itemId, @Param("userId") String userId);
 
     /** 丢弃殷墟：写入待拾取记录（官方免审，audit_status=1 自动过审；定位来自建档 fields 元素18，null=不参与附近） */
     @Insert("INSERT INTO tbl_item_ruins "
-            + "(id, create_time, update_time, ori_id, item_id, category_id, name, icon, quantity, level, price, "
+            + "(id, create_time, update_time, local_id, item_id, category_id, name, icon, quantity, level, price, "
             + " description, sort, user_id, pickup_user, pickup_time, status, audit_status, audit_hit_words, audit_time, "
             + " fields, extend_data, attributes, tags, latitude, longitude) "
-            + "VALUES (#{id}, NOW(), NOW(), #{oriId}, #{itemId}, '', #{name}, #{icon}, #{quantity}, #{level}, #{price}, "
+            + "VALUES (#{id}, NOW(), NOW(), #{localId}, #{itemId}, '', #{name}, #{icon}, #{quantity}, #{level}, #{price}, "
             + " #{description}, 0, #{userId}, NULL, NULL, 0, 1, NULL, NOW(), "
             + " #{fields}, #{extendData}, NULL, #{tags}, #{latitude}, #{longitude})")
     int insertRuinsShelf(@Param("id") String id,
-                         @Param("oriId") String oriId,
+                         @Param("localId") String localId,
                          @Param("itemId") String itemId,
                          @Param("userId") String userId,
                          @Param("name") String name,
@@ -119,9 +119,9 @@ public interface RuinsOfficialMapper {
                          @Param("latitude") java.math.BigDecimal latitude,
                          @Param("longitude") java.math.BigDecimal longitude);
 
-    /** 同一官方物品是否已存在待拾取记录（ori_id 贯穿拾取链路不变） */
-    @Select("SELECT COUNT(*) FROM tbl_item_ruins WHERE ori_id = #{oriId} AND status = 0")
-    long countActiveShelf(@Param("oriId") String oriId);
+    /** 同一官方物品是否已存在待拾取记录（local_id 贯穿拾取链路不变） */
+    @Select("SELECT COUNT(*) FROM tbl_item_ruins WHERE local_id = #{localId} AND status = 0")
+    long countActiveShelf(@Param("localId") String localId);
 
     /** 编辑同步：官方物品主档（tbl_item_info） */
     @Update("UPDATE tbl_item_info SET update_time = NOW(), name = #{name}, icon = #{icon}, level = #{level}, "
@@ -156,8 +156,8 @@ public interface RuinsOfficialMapper {
     @Update("UPDATE tbl_item_ruins SET update_time = NOW(), name = #{name}, icon = #{icon}, level = #{level}, "
             + " price = #{price}, description = #{description}, tags = #{tags}, fields = #{fields}, "
             + " latitude = #{latitude}, longitude = #{longitude} "
-            + " WHERE ori_id = #{oriId} AND status = 0")
-    int updateRuinsActive(@Param("oriId") String oriId,
+            + " WHERE local_id = #{localId} AND status = 0")
+    int updateRuinsActive(@Param("localId") String localId,
                           @Param("name") String name,
                           @Param("icon") String icon,
                           @Param("level") Integer level,
@@ -169,8 +169,8 @@ public interface RuinsOfficialMapper {
                           @Param("longitude") java.math.BigDecimal longitude);
 
     /** 下架：在架记录置已下架（status=4），返回影响行数 */
-    @Update("UPDATE tbl_item_ruins SET status = 4, update_time = NOW() WHERE ori_id = #{oriId} AND status = 0")
-    int offShelfByOriId(@Param("oriId") String oriId);
+    @Update("UPDATE tbl_item_ruins SET status = 4, update_time = NOW() WHERE local_id = #{localId} AND status = 0")
+    int offShelfByLocalId(@Param("localId") String localId);
 
     @Delete("DELETE FROM tbl_item_info WHERE id = #{itemId} AND user_id = #{userId}")
     int deleteItemInfo(@Param("itemId") String itemId, @Param("userId") String userId);

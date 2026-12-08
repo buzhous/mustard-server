@@ -35,7 +35,7 @@ public final class MipValidator {
      * 校验 MIP 实例 attributes；返回错误码列表，空列表=通过
      *
      * @param attributes 实例属性数组 [{element,name,value,sensitivity}]
-     * @param identity   实例身份段 {oriId,name,category,icon,level}
+     * @param identity   实例身份段 {localId,name,category,icon,level}
      */
     public static List<String> validate(JSONArray attributes, JSONObject identity) {
         List<String> errs = new ArrayList<>();

@@ -18,9 +18,9 @@ import java.util.Date;
  * <p>
  * - append-only 哈希成链：hash = sha256(prev_hash + canonical(事件体))；
  * - <strong>与业务 Service 同事务</strong>（REQUIRED 传播）：业务落库与记账原子提交；
- * - 幂等防重：idempotency_key 唯一约束（ori_id+event_type+业务单号），
+ * - 幂等防重：idempotency_key 唯一约束（local_id+event_type+业务单号），
  *   同步队列重试场景不产生重复事件（Gate-G2）；
- * - restore 不记账；destroy 后该 ori_id 终链（读端校验，写入端不做状态机）。
+ * - restore 不记账；destroy 后该 local_id 终链（读端校验，写入端不做状态机）。
  */
 @Service
 public class LineageService {
@@ -41,16 +41,16 @@ public class LineageService {
     /**
      * 追加账本事件（同事务、幂等、自动成链）
      * <p>
-     * 调用方只需填充：oriId/eventType/fromUid/toUid/fromStation/toStation/operator/payload/qty/parentOri/idempotencyKey，
+     * 调用方只需填充：localId/eventType/fromUid/toUid/fromStation/toStation/operator/payload/qty/parentLocalId/idempotencyKey，
      * uid 建议先经 {@link #hashUid} 哈希；occurredAt/prevHash/hash 由本方法填充。
      *
      * @return 落库后的事件（幂等命中时返回既有事件）
      */
     @Transactional(rollbackFor = Exception.class)
     public ItemLineage append(ItemLineage draft) {
-        if (draft == null || draft.getOriId() == null || draft.getOriId().isBlank()
+        if (draft == null || draft.getLocalId() == null || draft.getLocalId().isBlank()
                 || draft.getEventType() == null || draft.getEventType().isBlank()) {
-            throw new IllegalArgumentException("lineage 事件缺少 oriId 或 eventType");
+            throw new IllegalArgumentException("lineage 事件缺少 localId 或 eventType");
         }
         // 幂等命中：同步队列重试直接返回既有事件，不追加（防哈希链污染）
         if (draft.getIdempotencyKey() != null && !draft.getIdempotencyKey().isBlank()) {
@@ -65,9 +65,9 @@ public class LineageService {
         // 时间归一到秒：tbl_item_lineage.occurred_at 为 DATETIME（秒精度），毫秒落库即截断，
         // 若 hash 覆盖毫秒值则 verify 重算（读 DB 值）必然失配 → 统一截断到秒后再入哈希
         draft.setOccurredAt(new Date((draft.getOccurredAt().getTime() / 1000) * 1000));
-        // 取链尾：同 ori_id 最新一条事件
+        // 取链尾：同 local_id 最新一条事件
         ItemLineage last = lineageMapper.selectOne(new LambdaQueryWrapper<ItemLineage>()
-                .eq(ItemLineage::getOriId, draft.getOriId())
+                .eq(ItemLineage::getLocalId, draft.getLocalId())
                 .orderByDesc(ItemLineage::getId)
                 .last("limit 1"));
         String prevHash = last == null ? MipHashUtil.GENESIS_PREV_HASH : last.getHash();
@@ -89,19 +89,19 @@ public class LineageService {
     }
 
     /**
-     * 按 oriId 拉取完整事件链（读端复算验证用，按发生顺序）
+     * 按 localId 拉取完整事件链（读端复算验证用，按发生顺序）
      */
-    public java.util.List<ItemLineage> chain(String oriId) {
+    public java.util.List<ItemLineage> chain(String localId) {
         return lineageMapper.selectList(new LambdaQueryWrapper<ItemLineage>()
-                .eq(ItemLineage::getOriId, oriId)
+                .eq(ItemLineage::getLocalId, localId)
                 .orderByAsc(ItemLineage::getId));
     }
 
     /**
      * 账本摘要（MIP 实例 lineage_digest 段）：event_count + head_hash
      */
-    public JSONObject digest(String oriId) {
-        java.util.List<ItemLineage> chain = chain(oriId);
+    public JSONObject digest(String localId) {
+        java.util.List<ItemLineage> chain = chain(localId);
         JSONObject d = new JSONObject();
         d.put("event_count", chain.size());
         d.put("head_hash", chain.isEmpty() ? null : chain.get(chain.size() - 1).getHash());
@@ -109,17 +109,17 @@ public class LineageService {
     }
 
     /**
-     * 该 ori_id 对指定持有者是否已发生 destroy 终止事件（MIP 协议 5.2 终链）。
+     * 该 local_id 对指定持有者是否已发生 destroy 终止事件（MIP 协议 5.2 终链）。
      * <p>
-     * 彻底删除（purge）会物理清除 sync 行，此守卫用于写路径防止同 oriId+同用户
+     * 彻底删除（purge）会物理清除 sync 行，此守卫用于写路径防止同 localId+同用户
      * 「复活」僵尸行；跨用户殷墟拾取（ruins_pick，from_uid 为原持有者）不受影响。
      */
-    public boolean hasTerminated(String oriId, String userId) {
-        if (oriId == null || oriId.isBlank() || userId == null || userId.isBlank()) {
+    public boolean hasTerminated(String localId, String userId) {
+        if (localId == null || localId.isBlank() || userId == null || userId.isBlank()) {
             return false;
         }
         Long count = lineageMapper.selectCount(new LambdaQueryWrapper<ItemLineage>()
-                .eq(ItemLineage::getOriId, oriId)
+                .eq(ItemLineage::getLocalId, localId)
                 .eq(ItemLineage::getEventType, MipEventType.DESTROY.getCode())
                 .eq(ItemLineage::getFromUid, hashUid(userId)));
         return count != null && count > 0;
@@ -130,8 +130,8 @@ public class LineageService {
      * 逐事件重算 MipHashUtil.eventHash(prevHash, eventBody) 比对存储 hash，并校验链式 prevHash 衔接。
      * events 仅含出域最小字段集（opType/operator/prevHash/hash/occurredAt/qty），uid 均已哈希。
      */
-    public JSONObject verify(String oriId) {
-        java.util.List<ItemLineage> chain = chain(oriId);
+    public JSONObject verify(String localId) {
+        java.util.List<ItemLineage> chain = chain(localId);
         boolean chainValid = true;
         String prevHash = MipHashUtil.GENESIS_PREV_HASH;
         JSONArray events = new JSONArray();
@@ -181,13 +181,14 @@ public class LineageService {
 
     /**
      * 单事件哈希重算（verify 用）：标准（DB 秒精度值）不中时，遍历 0-999ms 变体兼容
-     * 修复前存量事件（append 时 hash 覆盖了带毫秒值、落库被 DATETIME 截断）
+     * 修复前存量事件（append 时 hash 覆盖了带毫秒值、落库被 DATETIME 截断）；
+     * 另兼容 2026-12 事件体键改名（ori_id→local_id、parent_ori→parent_local_id）前入链的存量哈希域
      */
     private boolean matchesStoredHash(ItemLineage e) {
         if (e.getHash() == null) {
             return false;
         }
-        if (MipHashUtil.eventHash(e.getPrevHash(), eventBody(e)).equals(e.getHash())) {
+        if (hashMatches(e, false) || hashMatches(e, true)) {
             return true;
         }
         if (e.getOccurredAt() != null && e.getOccurredAt().getTime() % 1000 == 0) {
@@ -195,7 +196,7 @@ public class LineageService {
             long base = e.getOccurredAt().getTime();
             for (int ms = 1; ms <= 999; ms++) {
                 e.setOccurredAt(new Date(base + ms));
-                if (MipHashUtil.eventHash(e.getPrevHash(), eventBody(e)).equals(e.getHash())) {
+                if (hashMatches(e, false) || hashMatches(e, true)) {
                     e.setOccurredAt(new Date(base));
                     return true;
                 }
@@ -203,6 +204,13 @@ public class LineageService {
             e.setOccurredAt(new Date(base));
         }
         return false;
+    }
+
+    /**
+     * 按指定键名风格重算事件哈希并比对存储 hash：哈希域以入链时的键名版本为准
+     */
+    private boolean hashMatches(ItemLineage e, boolean legacyKeys) {
+        return MipHashUtil.eventHash(e.getPrevHash(), eventBody(e, legacyKeys)).equals(e.getHash());
     }
 
     private ItemLineage selectByIdempotencyKey(String key) {
@@ -215,11 +223,17 @@ public class LineageService {
     }
 
     /**
-     * 事件体规范化（参与哈希的字段集合）；payload 为摘要 JSON，禁止属性值
+     * 事件体规范化（参与哈希的字段集合）；payload 为摘要 JSON，禁止属性值。
+     * legacyKeys=true 时按 2026-12 列改名（ori_id→local_id、parent_ori→parent_local_id）前的
+     * 旧键名构造，供存量账本行（旧键名时代入链）的读端哈希兼容重算；append 一律用新键名。
      */
     private JSONObject eventBody(ItemLineage e) {
+        return eventBody(e, false);
+    }
+
+    private JSONObject eventBody(ItemLineage e, boolean legacyKeys) {
         JSONObject body = new JSONObject(true);
-        body.put("ori_id", e.getOriId());
+        body.put(legacyKeys ? "ori_id" : "local_id", e.getLocalId());
         body.put("event_type", e.getEventType());
         body.put("from_uid", e.getFromUid());
         body.put("to_uid", e.getToUid());
@@ -227,7 +241,7 @@ public class LineageService {
         body.put("to_station", e.getToStation());
         body.put("operator", e.getOperator());
         body.put("qty", e.getQty());
-        body.put("parent_ori", e.getParentOri());
+        body.put(legacyKeys ? "parent_ori" : "parent_local_id", e.getParentLocalId());
         body.put("occurred_at", e.getOccurredAt() == null ? null : e.getOccurredAt().getTime());
         body.put("payload", e.getPayload() == null ? null : JSON.parse(e.getPayload()));
         return body;

@@ -157,7 +157,7 @@ public class AppOpenService {
             JSONObject instance = buildOutboundInstance(item, boundUid, false);
             JSONObject summary = new JSONObject(true);
             summary.put("itemId", String.valueOf(item.getId()));
-            summary.put("oriId", item.getOriId());
+            summary.put("localId", item.getLocalId());
             summary.put("name", item.getName());
             summary.put("category", item.getCategory());
             summary.put("icon", item.getIcon());
@@ -221,7 +221,7 @@ public class AppOpenService {
         if (item == null) {
             return null;
         }
-        return lineageService.verify(item.getOriId());
+        return lineageService.verify(item.getLocalId());
     }
 
     // ================================ 写内核 ================================
@@ -285,7 +285,7 @@ public class AppOpenService {
         // 全量校验（必填 / element 合法性 / URL / identity 同步）
         JSONObject profile = MipProfileBuilder.build(fieldsJson, null, null);
         JSONObject identity = new JSONObject(true);
-        identity.put("oriId", null);
+        identity.put("localId", null);
         identity.put("name", sync.name());
         identity.put("category", sync.category());
         identity.put("icon", sync.icon());
@@ -301,10 +301,10 @@ public class AppOpenService {
             fail.setResult(errorBody);
             return fail;
         }
-        // 入库：oriId 服务端生成（客户端传入一律忽略，防伪造/跨用户碰撞）
-        String oriId = IdUtil.fastSimpleUUID();
+        // 入库：localId 服务端生成（客户端传入一律忽略，防伪造/跨用户碰撞）
+        String localId = IdUtil.fastSimpleUUID();
         ItemInfoCreateVO createVO = new ItemInfoCreateVO()
-                .setOriId(oriId)
+                .setLocalId(localId)
                 .setUserId(credential.getBoundUid())
                 .setName(sync.name())
                 .setIcon(sync.icon())
@@ -324,7 +324,7 @@ public class AppOpenService {
                 .setQuantity(quantity == null || quantity <= 0 ? 1 : quantity);
         itemUserInventoryService.createItemUserInventory(inventoryVO);
         // 回写同步队列表：App 增量下载仅读 tbl_item_sync，缺失会导致服务端创建的物品在物品栏不可见
-        syncItemToQueue(oriId, credential.getBoundUid(), String.valueOf(createVO.getItemId()),
+        syncItemToQueue(localId, credential.getBoundUid(), String.valueOf(createVO.getItemId()),
                 inventoryVO.getId() == null ? null : String.valueOf(inventoryVO.getId()),
                 sync.category(), sync.name(), sync.icon(), sync.level(), quantity,
                 confidence >= CONFIDENCE_THRESHOLD ? 1 : 0, fieldsJson);
@@ -348,7 +348,7 @@ public class AppOpenService {
      * App 的 syncDownloadIncremental 仅读该表（user_id + update_time 增量），
      * 缺失记录会导致物品在 App 物品栏不可见。回写失败不影响创建/编辑主链路。
      */
-    private void syncItemToQueue(String oriId, String userId, String itemId, String inventoryId,
+    private void syncItemToQueue(String localId, String userId, String itemId, String inventoryId,
                                  String categoryId, String name, String icon, Integer level,
                                  Integer quantity, Integer status, String fieldsJson) {
         try {
@@ -373,7 +373,7 @@ public class AppOpenService {
                 itemSyncService.updateById(syncPatch);
             } else {
                 ItemSync itemSync = new ItemSync();
-                itemSync.setOriId(oriId);
+                itemSync.setLocalId(localId);
                 itemSync.setUserId(userId);
                 itemSync.setItemId(itemId);
                 itemSync.setInventoryId(inventoryId);
@@ -468,7 +468,7 @@ public class AppOpenService {
         MipWriteSupport.IdentitySync sync = MipWriteSupport.computeIdentitySync(fieldsJson);
         JSONObject profile = MipProfileBuilder.build(fieldsJson, null, null);
         JSONObject identity = new JSONObject(true);
-        identity.put("oriId", exists.getOriId());
+        identity.put("localId", exists.getLocalId());
         identity.put("name", sync.name());
         identity.put("category", sync.category());
         identity.put("icon", sync.icon());
@@ -484,7 +484,7 @@ public class AppOpenService {
             fail.setResult(errorBody);
             return fail;
         }
-        // 更新（列级 patch，oriId/UserId/仓位不变）
+        // 更新（列级 patch，localId/UserId/仓位不变）
         ItemInfo patch = new ItemInfo();
         patch.setId(exists.getId());
         patch.setName(sync.name());
@@ -505,7 +505,7 @@ public class AppOpenService {
         // 回写同步队列表（编辑同样补写/升版，保证 App 增量可见）
         org.jeecg.modules.app.entity.ItemUserInventory openInv = itemUserInventoryService
                 .queryUserItem(credential.getBoundUid(), String.valueOf(exists.getId()));
-        syncItemToQueue(exists.getOriId(), credential.getBoundUid(), String.valueOf(exists.getId()),
+        syncItemToQueue(exists.getLocalId(), credential.getBoundUid(), String.valueOf(exists.getId()),
                 openInv == null ? null : String.valueOf(openInv.getId()),
                 sync.category(), sync.name(), sync.icon(), sync.level(), null,
                 confidence == null ? exists.getStatus()
@@ -513,7 +513,7 @@ public class AppOpenService {
                 fieldsJson);
         // 账本：update（自持事件，from=to=当前用户）
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(exists.getOriId())
+                .setLocalId(exists.getLocalId())
                 .setItemId(String.valueOf(exists.getId()))
                 .setEventType(MipEventType.UPDATE.getCode())
                 .setFromUid(LineageService.hashUid(credential.getBoundUid()))
@@ -588,7 +588,7 @@ public class AppOpenService {
     }
 
     /**
-     * Agent 删除物品：归属校验 → 库存移除 → 物品删除 → 账本 recycle（历史保留，oriId 事件链可追溯）。
+     * Agent 删除物品：归属校验 → 库存移除 → 物品删除 → 账本 recycle（历史保留，localId 事件链可追溯）。
      * 高危操作：彻底移除，不可恢复（账本事件仍在）。
      */
     public Result<JSONObject> deleteItem(OpenAppCredential credential, JSONObject body, String idempotencyKey) {
@@ -633,7 +633,7 @@ public class AppOpenService {
         searchIndexService.rebuild(exists.getId());
         // 账本：recycle（账本终止语义，事件历史保留）
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(exists.getOriId())
+                .setLocalId(exists.getLocalId())
                 .setItemId(String.valueOf(exists.getId()))
                 .setEventType(MipEventType.RECYCLE.getCode())
                 .setFromUid(LineageService.hashUid(credential.getBoundUid()))
@@ -641,7 +641,7 @@ public class AppOpenService {
                 .setIdempotencyKey("recycle:" + String.valueOf(exists.getId()) + ":" + idempotencyKey));
         JSONObject resultBody = new JSONObject(true);
         resultBody.put("itemId", itemId);
-        resultBody.put("oriId", exists.getOriId());
+        resultBody.put("localId", exists.getLocalId());
         resultBody.put("deleted", true);
         Result<JSONObject> result = Result.OK(resultBody);
         result.setMessage("deleted");
@@ -668,7 +668,7 @@ public class AppOpenService {
         JSONObject payload = new JSONObject(true);
         payload.put("appKey", credential.getAppKey());
         payload.put("itemId", String.valueOf(item.getId()));
-        payload.put("oriId", item.getOriId());
+        payload.put("localId", item.getLocalId());
         payload.put("boundUid", credential.getBoundUid());
         payload.put("quantity", item.getQuantity() == null || item.getQuantity() <= 0 ? 1 : item.getQuantity());
         redisUtil.set(KEY_GIFT_TOKEN + token, payload.toJSONString(), GIFT_TOKEN_TTL_SECONDS);
@@ -735,11 +735,11 @@ public class AppOpenService {
     private JSONObject buildOutboundInstance(ItemInfo item, String boundUid, boolean withDigest) {
         JSONObject profile = MipProfileBuilder.build(item.getFields(), null, null);
         JSONObject instance = MipInstanceBuilder.build(
-                item.getOriId(), profile.getString("schema_id"), profile.getString("profile_version"),
+                item.getLocalId(), profile.getString("schema_id"), profile.getString("profile_version"),
                 item.getFields(), profile.toJSONString(),
                 item.getName(), item.getCategory(), item.getIcon(), item.getLevel(),
                 LineageService.hashUid(boundUid), item.getStationId(), item.getCreateTime(),
-                withDigest ? lineageService.digest(item.getOriId()) : null);
+                withDigest ? lineageService.digest(item.getLocalId()) : null);
         return MipRedlineFilter.filter(instance, false);
     }
 
@@ -754,7 +754,7 @@ public class AppOpenService {
             JSONObject profile = MipProfileBuilder.build(item.getFields(), null, null);
             item.setSchemaId(profile.getString("schema_id"));
             JSONObject instance = MipInstanceBuilder.build(
-                    item.getOriId(), profile.getString("schema_id"), profile.getString("profile_version"),
+                    item.getLocalId(), profile.getString("schema_id"), profile.getString("profile_version"),
                     item.getFields(), profile.toJSONString(),
                     item.getName(), item.getCategory(), item.getIcon(), item.getLevel(),
                     null, item.getStationId(), item.getCreateTime(), null);

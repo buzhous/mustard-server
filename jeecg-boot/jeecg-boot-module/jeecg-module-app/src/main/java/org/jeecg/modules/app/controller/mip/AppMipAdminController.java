@@ -109,11 +109,11 @@ public class AppMipAdminController {
             for (ItemInfo item : batch) {
                 lastId = item.getId();
                 // 已有账本事件的档案不补锚点（不可伪造历史）
-                if (!lineageService.chain(item.getOriId()).isEmpty()) {
+                if (!lineageService.chain(item.getLocalId()).isEmpty()) {
                     continue;
                 }
                 lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                        .setOriId(item.getOriId())
+                        .setLocalId(item.getLocalId())
                         .setItemId(String.valueOf(item.getId()))
                         .setEventType(org.jeecg.modules.app.mip.MipEventType.IMPORT.getCode())
                         .setToUid(org.jeecg.modules.app.mip.LineageService.hashUid(item.getUserId()))

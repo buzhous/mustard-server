@@ -57,7 +57,7 @@
       <template v-if="spawnChildren.length">
         <div v-for="(c, i) in spawnChildren" :key="i" style="margin-bottom: 4px">
           <a-tag color="purple">派生</a-tag>
-          {{ c.name || '-' }}（{{ c.ori_id || c.id || '-' }}）
+          {{ c.name || '-' }}（{{ c.local_id || c.id || '-' }}）
         </div>
       </template>
       <a-empty v-else description="无派生子链" />
@@ -101,7 +101,7 @@
     const it = (label: string, value: any, icon = false) => ({ label, value, icon });
     return [
       it('物品ID', d.id),
-      it('OriID', d.ori_id ?? d.oriId),
+      it('LocalID', d.local_id ?? d.localId),
       it('图标', d.icon, true),
       it('名称', d.name),
       it('分类', d.category),

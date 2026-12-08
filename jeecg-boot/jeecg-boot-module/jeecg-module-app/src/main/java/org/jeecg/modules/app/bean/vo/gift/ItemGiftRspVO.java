@@ -25,7 +25,7 @@ public class ItemGiftRspVO implements Serializable {
     private String id;
 
     @Schema(description = "物品原始ID")
-    private String oriId;
+    private String localId;
 
     @Schema(description = "物品ID")
     private String itemId;

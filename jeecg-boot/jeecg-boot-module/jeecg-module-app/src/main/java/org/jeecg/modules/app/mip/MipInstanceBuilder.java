@@ -20,7 +20,7 @@ public final class MipInstanceBuilder {
     /**
      * 装配 MIP 实例
      *
-     * @param oriId          物品全局唯一标识
+     * @param localId          物品初始Id（localId，非唯一；全局唯一定位以服务端 itemId 为准）
      * @param schemaId       模板标识（topic_{topicId}），可为 null
      * @param profileVersion Profile 版本
      * @param fieldsJson     物品 fields（应已含 sensitivity）
@@ -34,7 +34,7 @@ public final class MipInstanceBuilder {
      * @param acquiredAt     获得时间
      * @param lineageDigest  账本摘要 {event_count, head_hash}
      */
-    public static JSONObject build(String oriId, String schemaId, String profileVersion,
+    public static JSONObject build(String localId, String schemaId, String profileVersion,
                                    String fieldsJson, String profileJson,
                                    String name, String category, String icon, Integer level,
                                    String ownerUidHash, String stationId, Date acquiredAt,
@@ -49,7 +49,7 @@ public final class MipInstanceBuilder {
         instance.put("header", header);
 
         JSONObject identity = new JSONObject(true);
-        identity.put("ori_id", oriId);
+        identity.put("local_id", localId);
         identity.put("name", name);
         identity.put("category", category);
         identity.put("icon", icon);

@@ -30,8 +30,8 @@ public class ItemInventoryVO implements Serializable {
     @Schema(description = "物品持有用户ID")
     private String userId;
 
-    @Schema(description = "原始Id")
-    private String oriId;
+    @Schema(description = "物品初始Id")
+    private String localId;
 
     @Schema(description = "物品ID", example = "ITEM789")
     private String itemId;

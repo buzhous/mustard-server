@@ -21,10 +21,10 @@ public interface IItemInfoService extends IService<ItemInfo> {
      * 查找物品Id
      *
      * @param userId 用户ID
-     * @param oriId 原始物品ID
+     * @param localId 物品初始Id（localId，非唯一）
      * @return 物品信息
      */
-    ItemInfo queryItemInfoByOriId(String userId, String oriId);
+    ItemInfo queryItemInfoByLocalId(String userId, String localId);
 
     /**
      * 创建物品信息

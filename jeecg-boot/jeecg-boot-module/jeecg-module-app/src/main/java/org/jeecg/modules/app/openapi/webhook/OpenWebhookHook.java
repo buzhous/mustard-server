@@ -66,7 +66,7 @@ public class OpenWebhookHook {
      */
     public void onAppended(ItemLineage lineage) {
         try {
-            if (lineage == null || StrUtil.isEmpty(lineage.getOriId())) {
+            if (lineage == null || StrUtil.isEmpty(lineage.getLocalId())) {
                 return;
             }
             String webhookEvent = EVENT_MAPPING.get(lineage.getEventType());
@@ -91,7 +91,7 @@ public class OpenWebhookHook {
                         .setAppKey(subscriber.getAppKey())
                         .setEvent(webhookEvent)
                         .setOpType(lineage.getEventType())
-                        .setOriId(lineage.getOriId())
+                        .setLocalId(lineage.getLocalId())
                         .setPayload(payload.toJSONString())
                         .setStatus(OpenWebhookEvent.STATUS_PENDING)
                         .setRetryCount(0)
@@ -99,8 +99,8 @@ public class OpenWebhookHook {
                         .setCreateTime(now));
             }
         } catch (Exception e) {
-            log.warn("webhook 事件入队失败（不影响业务与账本）: oriId={}, {}",
-                    lineage == null ? null : lineage.getOriId(), e.getMessage());
+            log.warn("webhook 事件入队失败（不影响业务与账本）: localId={}, {}",
+                    lineage == null ? null : lineage.getLocalId(), e.getMessage());
         }
     }
 
@@ -120,7 +120,7 @@ public class OpenWebhookHook {
         JSONObject body = new JSONObject(true);
         body.put("event", webhookEvent);
         body.put("op", lineage.getEventType());
-        body.put("oriId", lineage.getOriId());
+        body.put("localId", lineage.getLocalId());
         body.put("operator", lineage.getOperator());
         body.put("qty", lineage.getQty());
         body.put("occurredAt", lineage.getOccurredAt() == null ? null : lineage.getOccurredAt().getTime());

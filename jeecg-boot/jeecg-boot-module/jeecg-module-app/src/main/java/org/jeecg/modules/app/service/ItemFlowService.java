@@ -143,7 +143,7 @@ public class ItemFlowService {
         JSONObject payload = new JSONObject(true);
         payload.put("appKey", credential.getAppKey());
         payload.put("itemId", String.valueOf(item.getId()));
-        payload.put("oriId", item.getOriId());
+        payload.put("localId", item.getLocalId());
         payload.put("fromUid", credential.getBoundUid());
         payload.put("toUserId", toUserId);
         payload.put("quantity", quantity);
@@ -157,7 +157,7 @@ public class ItemFlowService {
         out.put("flowToken", token);
         out.put("expiresIn", FLOW_WINDOW_SECONDS);
         out.put("itemId", String.valueOf(item.getId()));
-        out.put("oriId", item.getOriId());
+        out.put("localId", item.getLocalId());
         out.put("quantity", quantity);
         out.put("fromUserId", credential.getBoundUid());
         out.put("receiver", new JSONObject(true)
@@ -257,7 +257,7 @@ public class ItemFlowService {
         }
         // 4) 同步表（镜像赠送三步流语义：发起方清零置毁，接收方建副本/复位累加）
         // senderSync 必须限定发起方本人（同 itemId 多用户行时 getItemSyncByItemId 会取错行）
-        ItemSync senderSync = itemSyncService.getItemSyncByOriIdAndUserId(item.getOriId(), fromUid);
+        ItemSync senderSync = itemSyncService.getItemSyncByLocalIdAndUserId(item.getLocalId(), fromUid);
         if (senderSync != null) {
             int remain = (senderSync.getQuantity() == null ? 0 : senderSync.getQuantity()) - quantity;
             senderSync.setQuantity(Math.max(remain, 0));
@@ -268,12 +268,12 @@ public class ItemFlowService {
             itemSyncService.updateById(senderSync);
         }
         // receiverSync 在 senderSync 更新之后读取：同一行（重新持有）场景读到清零快照，累加即得正确数量
-        ItemSync receiverSync = itemSyncService.getItemSyncByOriIdAndUserId(item.getOriId(), toUserId);
+        ItemSync receiverSync = itemSyncService.getItemSyncByLocalIdAndUserId(item.getLocalId(), toUserId);
         if (receiverSync == null) {
             ItemSync copy = new ItemSync();
             BeanUtil.copyProperties(senderSync, copy);
             copy.setId(null);
-            copy.setOriId(item.getOriId());
+            copy.setLocalId(item.getLocalId());
             copy.setItemId(itemId);
             copy.setUserId(toUserId);
             copy.setQuantity(quantity);
@@ -301,7 +301,7 @@ public class ItemFlowService {
         }
         // 5) 账本事件对（flow_out 发起方放行 → flow_in 接收方领取，同一哈希链）
         lineageService.append(new ItemLineage()
-                .setOriId(item.getOriId())
+                .setLocalId(item.getLocalId())
                 .setItemId(itemId)
                 .setEventType(MipEventType.FLOW_OUT.getCode())
                 .setFromUid(LineageService.hashUid(fromUid))
@@ -310,7 +310,7 @@ public class ItemFlowService {
                 .setQty(quantity)
                 .setIdempotencyKey("flow_out:" + flowToken));
         lineageService.append(new ItemLineage()
-                .setOriId(item.getOriId())
+                .setLocalId(item.getLocalId())
                 .setItemId(itemId)
                 .setEventType(MipEventType.FLOW_IN.getCode())
                 .setFromUid(LineageService.hashUid(fromUid))
@@ -325,7 +325,7 @@ public class ItemFlowService {
         JSONObject out = new JSONObject(true);
         out.put("flowToken", flowToken);
         out.put("itemId", itemId);
-        out.put("oriId", item.getOriId());
+        out.put("localId", item.getLocalId());
         out.put("fromUserId", fromUid);
         out.put("toUserId", toUserId);
         out.put("quantity", quantity);
@@ -334,7 +334,7 @@ public class ItemFlowService {
                 .fluentPut("name", item.getName())
                 .fluentPut("icon", item.getIcon())
                 .fluentPut("category", item.getCategory()));
-        out.put("lineageDigest", lineageService.digest(item.getOriId()));
+        out.put("lineageDigest", lineageService.digest(item.getLocalId()));
         Result<JSONObject> result = Result.OK(out);
         result.setMessage("accepted");
         cacheIdem(idemKey, result);
@@ -387,7 +387,12 @@ public class ItemFlowService {
                 JSONObject entry = new JSONObject(true);
                 entry.put("flowToken", key.substring(KEY_FLOW_TOKEN.length()));
                 entry.put("itemId", p.getString("itemId"));
-                entry.put("oriId", p.getString("oriId"));
+                // 兼容 2026-12 改名前 Redis 存量要约 payload 的 'oriId' 键
+                String entryLocalId = p.getString("localId");
+                if (entryLocalId == null) {
+                    entryLocalId = p.getString("oriId");
+                }
+                entry.put("localId", entryLocalId);
                 entry.put("itemName", p.getString("itemName"));
                 entry.put("itemIcon", p.getString("itemIcon"));
                 entry.put("itemCategory", p.getString("itemCategory"));
@@ -465,7 +470,12 @@ public class ItemFlowService {
         JSONObject out = new JSONObject(true);
         out.put("flowToken", flowToken);
         out.put("itemId", itemId);
-        out.put("oriId", payload.getString("oriId"));
+        // 兼容 2026-12 改名前 Redis 存量要约 payload 的 'oriId' 键
+        String outLocalId = payload.getString("localId");
+        if (outLocalId == null) {
+            outLocalId = payload.getString("oriId");
+        }
+        out.put("localId", outLocalId);
         out.put("itemName", payload.getString("itemName"));
         out.put("action", action);
         Result<JSONObject> result = Result.OK(out);

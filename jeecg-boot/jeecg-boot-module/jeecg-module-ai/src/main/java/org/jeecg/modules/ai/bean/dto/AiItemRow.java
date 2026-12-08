@@ -20,8 +20,6 @@ public class AiItemRow implements Serializable {
 
     private Long id;
 
-    private String oriId;
-
     private String name;
 
     private String category;

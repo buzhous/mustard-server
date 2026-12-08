@@ -44,8 +44,8 @@ public class ItemInfo implements Serializable {
     @Schema(description = "修改时间")
     private Date updateTime;
 
-    @Schema(description = "原始Id")
-    private String oriId;
+    @Schema(description = "物品初始Id")
+    private String localId;
 
     @Schema(description = "分类ID")
     private java.lang.String category;

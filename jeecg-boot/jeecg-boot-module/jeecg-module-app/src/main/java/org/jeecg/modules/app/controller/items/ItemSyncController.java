@@ -148,7 +148,7 @@ public class ItemSyncController extends JeecgController<ItemSync, IItemSyncServi
                 return Result.error("错误的操作类型！");
         }
         ItemSyncRspVO rspVO = new ItemSyncRspVO();
-        rspVO.setOriId(syncReqVO.getOriId());
+        rspVO.setLocalId(syncReqVO.getLocalId());
         rspVO.setItemId(syncReqVO.getItemId());
         rspVO.setInventoryId(syncReqVO.getInventoryId());
         rspVO.setSyncStatus(syncReqVO.getSyncStatus());
@@ -163,7 +163,8 @@ public class ItemSyncController extends JeecgController<ItemSync, IItemSyncServi
         if (ObjectUtil.isEmpty(loginUser)) {
             return Result.error(ExceptionEnum.USER_INFO_NOT_EXIST.getMsg());
         }
-        if (StrUtil.isEmpty(syncReqVO.getItemId()) || StrUtil.isEmpty(syncReqVO.getOriId())) {
+        // 新口径：销毁/删除以 itemId 定位，localId 不再必填（仅 add 首传关联使用）
+        if (StrUtil.isEmpty(syncReqVO.getItemId())) {
             return Result.error(ExceptionEnum.REQUEST_PARAM_ERROR.getMsg());
         }
         // 设置用户ID
@@ -173,7 +174,7 @@ public class ItemSyncController extends JeecgController<ItemSync, IItemSyncServi
             return Result.error("同步销毁失败！");
         }
         ItemSyncRspVO rspVO = new ItemSyncRspVO();
-        rspVO.setOriId(syncReqVO.getOriId());
+        rspVO.setLocalId(syncReqVO.getLocalId());
         rspVO.setItemId(syncReqVO.getItemId());
         rspVO.setSyncStatus(syncReqVO.getSyncStatus());
         rspVO.setVersion(syncReqVO.getVersion());

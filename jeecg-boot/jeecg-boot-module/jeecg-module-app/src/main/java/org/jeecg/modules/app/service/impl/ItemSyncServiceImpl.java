@@ -108,31 +108,41 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         return this.getOne(queryWrapper);
     }
 
+    // 根据itemId+userId查询物品同步记录（新口径：上传后所有操作一律以 itemId 定位）
     @Override
-    public ItemSync queryItemSyncByItemId(String itemId, String oriId, String userId) {
+    public ItemSync getItemSyncByItemIdAndUserId(String itemId, String userId) {
         LambdaQueryWrapper<ItemSync> queryWrapper = new QueryWrapper<ItemSync>().lambda();
         queryWrapper.eq(ItemSync::getItemId, itemId);
-        queryWrapper.eq(ItemSync::getOriId, oriId);
         queryWrapper.eq(ItemSync::getUserId, userId);
         queryWrapper.last("limit 1");
         return this.getOne(queryWrapper);
     }
 
-    // 根据oriId查询物品同步记录方法
     @Override
-    public ItemSync getItemSyncByOriId(String oriId, String inventoryId) {
+    public ItemSync queryItemSyncByItemId(String itemId, String localId, String userId) {
         LambdaQueryWrapper<ItemSync> queryWrapper = new QueryWrapper<ItemSync>().lambda();
-        queryWrapper.eq(ItemSync::getOriId, oriId);
+        queryWrapper.eq(ItemSync::getItemId, itemId);
+        queryWrapper.eq(ItemSync::getLocalId, localId);
+        queryWrapper.eq(ItemSync::getUserId, userId);
+        queryWrapper.last("limit 1");
+        return this.getOne(queryWrapper);
+    }
+
+    // 根据localId查询物品同步记录方法
+    @Override
+    public ItemSync getItemSyncByLocalId(String localId, String inventoryId) {
+        LambdaQueryWrapper<ItemSync> queryWrapper = new QueryWrapper<ItemSync>().lambda();
+        queryWrapper.eq(ItemSync::getLocalId, localId);
         queryWrapper.eq(ItemSync::getInventoryId, inventoryId);
         queryWrapper.last("limit 1");
         return this.getOne(queryWrapper);
     }
 
-    // 检查原始Id+用户ID查找是否存在
+    // 检查物品初始Id+用户ID查找是否存在
     @Override
-    public ItemSync getItemSyncByOriIdAndUserId(String oriId, String userId) {
+    public ItemSync getItemSyncByLocalIdAndUserId(String localId, String userId) {
         LambdaQueryWrapper<ItemSync> queryWrapper = new QueryWrapper<ItemSync>().lambda();
-        queryWrapper.eq(ItemSync::getOriId, oriId);
+        queryWrapper.eq(ItemSync::getLocalId, localId);
         queryWrapper.eq(ItemSync::getUserId, userId);
         queryWrapper.last("limit 1");
         return this.getOne(queryWrapper);
@@ -147,16 +157,16 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
                 return itemSync;
             }
         }
-        // 检查是否存在队列id+原始Id
-        if (ObjectUtil.isNotEmpty(syncVO.getQueueId()) && ObjectUtil.isNotEmpty(syncVO.getOriId())) {
-            ItemSync itemSync = this.getItemSyncByOriId(syncVO.getOriId(), syncVO.getInventoryId());
+        // 检查是否存在队列id+物品初始Id
+        if (ObjectUtil.isNotEmpty(syncVO.getQueueId()) && ObjectUtil.isNotEmpty(syncVO.getLocalId())) {
+            ItemSync itemSync = this.getItemSyncByLocalId(syncVO.getLocalId(), syncVO.getInventoryId());
             if (ObjectUtil.isNotEmpty(itemSync)) {
                 return itemSync;
             }
         }
-        // 检查原始Id+用户ID查找是否存在
-        if (ObjectUtil.isNotEmpty(syncVO.getOriId()) && ObjectUtil.isNotEmpty(syncVO.getUserId())) {
-            ItemSync itemSync = this.getItemSyncByOriIdAndUserId(syncVO.getOriId(), syncVO.getUserId());
+        // 检查物品初始Id+用户ID查找是否存在
+        if (ObjectUtil.isNotEmpty(syncVO.getLocalId()) && ObjectUtil.isNotEmpty(syncVO.getUserId())) {
+            ItemSync itemSync = this.getItemSyncByLocalIdAndUserId(syncVO.getLocalId(), syncVO.getUserId());
             if (ObjectUtil.isNotEmpty(itemSync)) {
                 return itemSync;
             }
@@ -177,15 +187,15 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
 
-        // MIP 协议 5.2：destroy 为账本终止事件，其后该 ori_id 不允许新事件。
-        // 彻底删除（purge）会物理清除 sync 行，此处拦截按 oriId+同用户「复活」僵尸骨架
+        // MIP 协议 5.2：destroy 为账本终止事件，其后该 local_id 不允许新事件。
+        // 彻底删除（purge）会物理清除 sync 行，此处拦截按 localId+同用户「复活」僵尸骨架
         // （2026-12-01 事故：purge 后他端删除队列触发重建空骨架 + 违规 mint 账本事件）
-        if (lineageService.hasTerminated(syncIdReqVO.getOriId(), syncIdReqVO.getUserId())) {
+        if (lineageService.hasTerminated(syncIdReqVO.getLocalId(), syncIdReqVO.getUserId())) {
             throw new AppException(ExceptionEnum.ITEM_DESTROYED);
         }
 
         ItemSync itemSync = new ItemSync();
-        itemSync.setOriId(syncIdReqVO.getOriId());
+        itemSync.setLocalId(syncIdReqVO.getLocalId());
         itemSync.setUserId(syncIdReqVO.getUserId());
         itemSync.setCategoryId("0");
         // 预建行 status 初始为正常：避免 status=NULL 触发下游 null 判定外的隐患
@@ -195,7 +205,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
 
         // 创建线上物品
         ItemInfoCreateVO itemInfoCreateVO = new ItemInfoCreateVO();
-        itemInfoCreateVO.setOriId(syncIdReqVO.getOriId());
+        itemInfoCreateVO.setLocalId(syncIdReqVO.getLocalId());
         itemInfoCreateVO.setUserId(syncIdReqVO.getUserId());
         itemInfoService.createItemInfoTmp(itemInfoCreateVO);
         // 创建线上用户物品库存
@@ -217,7 +227,8 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean syncUploadAdd(ItemSyncReqVO syncReqVO) {
-        ItemSync itemSyncExist = validateAndGetItemSync(syncReqVO);
+        // add 保留首传关联校验（itemId+localId+userId 双键），见 validateAndGetItemSyncForAdd
+        ItemSync itemSyncExist = validateAndGetItemSyncForAdd(syncReqVO);
 
         ItemSync itemSync = FieldElementUtil.convertToJsonFields(syncReqVO, new ItemSync());
         return updateItemSyncAndRelated(itemSyncExist, itemSync, syncReqVO);
@@ -243,16 +254,18 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         return updateItemSyncAndRelated(itemSyncExist, itemSync, syncReqVO);
     }
 
+    /**
+     * edit/destroy/delete 定位校验：itemId+userId 定位（localId 不再必填）。
+     * 新口径：localId 仅用于 add 首传关联（见 validateAndGetItemSyncForAdd），
+     * 上传后所有操作一律以 itemId 定位
+     */
     private ItemSync validateAndGetItemSync(ItemSyncReqVO syncReqVO) {
-        if (ObjectUtil.isEmpty(syncReqVO.getItemId()) ||
-                ObjectUtil.isEmpty(syncReqVO.getOriId()) ||
-                ObjectUtil.isEmpty(syncReqVO.getUserId())) {
+        if (ObjectUtil.isEmpty(syncReqVO.getItemId()) || ObjectUtil.isEmpty(syncReqVO.getUserId())) {
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
 
-        ItemSync itemSyncExist = this.queryItemSyncByItemId(
+        ItemSync itemSyncExist = this.getItemSyncByItemIdAndUserId(
                 syncReqVO.getItemId(),
-                syncReqVO.getOriId(),
                 syncReqVO.getUserId()
         );
 
@@ -260,6 +273,36 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
 
+        return checkAliveAndExtendData(itemSyncExist, syncReqVO);
+    }
+
+    /**
+     * add 首传关联校验：保留「itemId+localId+userId」双键关联——localId 仅在 add
+     * 上传时与服务端 makeSyncId 生成的 itemId 建立归属关系（防伪造 itemId 覆盖
+     * 他端/他人物品），edit/destroy/delete 不再要求 localId
+     */
+    private ItemSync validateAndGetItemSyncForAdd(ItemSyncReqVO syncReqVO) {
+        if (ObjectUtil.isEmpty(syncReqVO.getItemId()) ||
+                ObjectUtil.isEmpty(syncReqVO.getLocalId()) ||
+                ObjectUtil.isEmpty(syncReqVO.getUserId())) {
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
+        }
+
+        ItemSync itemSyncExist = this.queryItemSyncByItemId(
+                syncReqVO.getItemId(),
+                syncReqVO.getLocalId(),
+                syncReqVO.getUserId()
+        );
+
+        if (ObjectUtil.isEmpty(itemSyncExist)) {
+            throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
+        }
+
+        return checkAliveAndExtendData(itemSyncExist, syncReqVO);
+    }
+
+    /** 校验共同尾部：销毁态拦截 + 扩展数据大小校验 */
+    private ItemSync checkAliveAndExtendData(ItemSync itemSyncExist, ItemSyncReqVO syncReqVO) {
         // status 为 NULL（外部路径预建）时不得因 int unboxing 抛 NPE
         if (itemSyncExist.getStatus() != null
                 && SyncStatusEnum.DESTROYED.getCode() == itemSyncExist.getStatus()) {
@@ -321,14 +364,14 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @JLock(lockKey = "'" + LockConstant.ITEM_DESTROY_LOCK + "' + #syncVO.oriId")
+    @JLock(lockKey = "'" + LockConstant.ITEM_DESTROY_LOCK + "' + #syncVO.itemId")
     public boolean syncDestroy(ItemSyncReqVO syncVO) {
         return doDestroy(syncVO, false);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @JLock(lockKey = "'" + LockConstant.ITEM_DESTROY_LOCK + "' + #syncVO.oriId")
+    @JLock(lockKey = "'" + LockConstant.ITEM_DESTROY_LOCK + "' + #syncVO.itemId")
     public boolean syncDelete(ItemSyncReqVO syncVO) {
         return doDestroy(syncVO, true);
     }
@@ -448,7 +491,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
      */
     private void appendDestroyLineage(ItemSync itemSyncExist, Integer version, Integer qty, MipEventType type) {
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(itemSyncExist.getOriId())
+                .setLocalId(itemSyncExist.getLocalId())
                 .setItemId(itemSyncExist.getItemId())
                 .setEventType(type.getCode())
                 .setFromUid(LineageService.hashUid(itemSyncExist.getUserId()))
@@ -523,10 +566,10 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         // 查询单个同步队列信息
         ItemSync itemSync = BeanUtil.copyProperties(syncVO, ItemSync.class);
         itemSync.setSyncStatus(SyncStatusEnum.SUCCESS.getCode());
-        // 根据itemId、oriId更新同步状态
+        // 根据itemId、localId更新同步状态
         LambdaQueryWrapper<ItemSync> queryWrapper = new QueryWrapper<ItemSync>().lambda();
         queryWrapper.eq(ItemSync::getItemId, itemSync.getItemId());
-        queryWrapper.eq(ItemSync::getOriId, itemSync.getOriId());
+        queryWrapper.eq(ItemSync::getLocalId, itemSync.getLocalId());
         queryWrapper.eq(ItemSync::getInventoryId, itemSync.getInventoryId());
         queryWrapper.eq(ItemSync::getUserId, syncVO.getUserId());
         queryWrapper.last("limit 1");
@@ -577,7 +620,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         List<ItemSyncDigestRspVO.ItemDigestVO> list = rows.stream().map(row -> {
             ItemSyncDigestRspVO.ItemDigestVO vo = new ItemSyncDigestRspVO.ItemDigestVO()
                     .setItemId(row.getItemId())
-                    .setOriId(row.getOriId())
+                    .setLocalId(row.getLocalId())
                     .setStatus(row.getStatus())
                     .setVersion(row.getVersion())
                     .setQuantity(row.getQuantity());
@@ -687,13 +730,13 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ItemSync syncFromRuins(ItemSyncReqVO syncVO) {
-        if (ObjectUtil.isEmpty(syncVO.getUserId()) || ObjectUtil.isEmpty(syncVO.getOriId())) {
+        if (ObjectUtil.isEmpty(syncVO.getUserId()) || ObjectUtil.isEmpty(syncVO.getLocalId())) {
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
-        // 创建拾取者名下线上物品（同oriId已持有则复用），数量取殷墟记录
+        // 创建拾取者名下线上物品（同localId已持有则复用），数量取殷墟记录
         ItemInfoCreateVO itemInfoCreateVO = FieldElementUtil.convertObject(syncVO, new ItemInfoCreateVO());
         itemInfoCreateVO.setUserId(syncVO.getUserId());
-        itemInfoCreateVO.setOriId(syncVO.getOriId());
+        itemInfoCreateVO.setLocalId(syncVO.getLocalId());
         itemInfoCreateVO.setQuantity(syncVO.getQuantity());
         itemInfoCreateVO.setCategory("0");
         itemInfoCreateVO.setStatus(ItemStatusEnum.NORMAL.getCode());
@@ -721,7 +764,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         itemSync.setInventoryId(inventoryId);
         itemSync.setUserId(syncVO.getUserId());
         itemSync.setSyncStatus(SyncStatusEnum.UNSYNCED.getCode());
-        ItemSync itemSyncExist = this.queryItemSyncByItemId(newItemId, syncVO.getOriId(), syncVO.getUserId());
+        ItemSync itemSyncExist = this.queryItemSyncByItemId(newItemId, syncVO.getLocalId(), syncVO.getUserId());
         if (ObjectUtil.isEmpty(itemSyncExist)) {
             itemSync.setVersion(1);
             this.save(itemSync);
@@ -760,11 +803,12 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
 
                 if (result) {
                     ItemSyncRspVO successItem = new ItemSyncRspVO();
-                    successItem.setOriId(itemVO.getOriId());
+                    successItem.setLocalId(itemVO.getLocalId());
                     successItem.setItemId(itemVO.getItemId());
                     successItem.setInventoryId(itemVO.getInventoryId());
-                    // 回填真实落库态（sync_status/version），避免回显请求值造成客户端误判
-                    ItemSync syncedRow = this.queryItemSyncByItemId(itemVO.getItemId(), itemVO.getOriId(), itemVO.getUserId());
+                    // 回填真实落库态（sync_status/version），避免回显请求值造成客户端误判；
+                    // itemId+userId 定位（新口径下非 add 操作可能不带 localId）
+                    ItemSync syncedRow = this.getItemSyncByItemIdAndUserId(itemVO.getItemId(), itemVO.getUserId());
                     if (syncedRow != null) {
                         successItem.setSyncStatus(syncedRow.getSyncStatus());
                         successItem.setVersion(syncedRow.getVersion());
@@ -795,7 +839,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
      */
     private BatchItemSyncRspVO.FailItemSyncRspVO buildFailItem(ItemSyncReqVO itemVO, Exception e) {
         BatchItemSyncRspVO.FailItemSyncRspVO failItem = new BatchItemSyncRspVO.FailItemSyncRspVO();
-        failItem.setOriId(itemVO.getOriId());
+        failItem.setLocalId(itemVO.getLocalId());
         failItem.setItemId(itemVO.getItemId());
         failItem.setErrorMsg(e.getMessage());
         if (e instanceof AppException appEx) {

@@ -38,8 +38,8 @@ public class ItemRuins implements Serializable {
     @Schema(description = "修改时间")
     private java.util.Date updateTime;
 
-    @Schema(description = "原始Id")
-    private java.lang.String oriId;
+    @Schema(description = "物品初始Id")
+    private java.lang.String localId;
 
     @Schema(description = "主题编码")
     private java.lang.String itemId;

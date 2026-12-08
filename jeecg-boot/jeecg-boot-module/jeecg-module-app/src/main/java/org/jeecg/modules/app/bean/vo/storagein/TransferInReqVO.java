@@ -16,11 +16,8 @@ public class TransferInReqVO implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    @Schema(description = "物品Id")
+    @Schema(description = "物品Id", requiredMode = Schema.RequiredMode.REQUIRED)
     private String itemId;
-
-    @Schema(description = "物品原始Id")
-    private String oriId;
 
     @Schema(description = "目标仓Id")
     private String targetStationId;

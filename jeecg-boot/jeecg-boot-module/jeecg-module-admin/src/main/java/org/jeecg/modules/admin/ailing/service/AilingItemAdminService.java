@@ -72,13 +72,13 @@ public class AilingItemAdminService {
                                     Integer level, Integer status, String stationId,
                                     BigDecimal priceMin, BigDecimal priceMax,
                                     Date createTimeStart, Date createTimeEnd, String source,
-                                    String uid, String oriId, String orderBy, String orderDir,
+                                    String uid, String localId, String orderBy, String orderDir,
                                     long pageNo, long pageSize) {
         Map<String, Object> out = new LinkedHashMap<>();
         PageArgs page = new PageArgs(pageNo, pageSize);
         if ("recycle".equalsIgnoreCase(view)) {
             List<Map<String, Object>> rows = itemMapper.selectRecyclePage(page, itemId, keyword, category,
-                    uid, oriId, createTimeStart, createTimeEnd);
+                    uid, localId, createTimeStart, createTimeEnd);
             out.put("records", rows);
             out.put("total", rows.size() >= page.getSize() ? null : null); // 回收站分页行数少，前端按返回行数判断
             out.put("pageNo", pageNo);
@@ -90,7 +90,7 @@ public class AilingItemAdminService {
         String dir = "asc".equalsIgnoreCase(orderDir) ? "asc" : "desc";
         List<Map<String, Object>> rows = itemMapper.selectNormalPage(page, itemId, keyword, category, tag,
                 level, status, stationId, priceMin, priceMax, createTimeStart, createTimeEnd,
-                source, uid, oriId, orderBy, dir);
+                source, uid, localId, orderBy, dir);
         out.put("records", rows);
         out.put("pageNo", pageNo);
         out.put("pageSize", page.getSize());
@@ -102,7 +102,7 @@ public class AilingItemAdminService {
 
     /**
      * 物品全字段详情：restricted 组件 content → 「手动补录」占位（sensitivity 键为准 + 兜底清单）；
-     * oriId 仅追溯辅助展示。回收站物品返回 recycle 附加信息。
+     * localId 仅追溯辅助展示。回收站物品返回 recycle 附加信息。
      */
     public Map<String, Object> detail(String itemId) {
         Map<String, Object> item = itemMapper.selectItemDetail(itemId);
@@ -150,7 +150,7 @@ public class AilingItemAdminService {
 
     /**
      * 物品流转时间线（P3-3 双源归一）：账本 tbl_item_lineage 按 item_id 直查（payload 交叉校验保留），
-     * spawn 派生子链按 parent_ori 关联；chainValid 由 prev_hash 衔接 + 首事件 genesis 校验得出。
+     * spawn 派生子链按 parent_local_id 关联；chainValid 由 prev_hash 衔接 + 首事件 genesis 校验得出。
      * aiEvents：tbl_ai_chat_message 中 itemIds 命中该物品的 AI 操作事件（process→filed / receipt→receipt），
      * 与账本 events 分开返回（前端按时间归一渲染，AI 事件不参与哈希链校验）。
      */
@@ -158,13 +158,13 @@ public class AilingItemAdminService {
         Map<String, Object> item = itemMapper.selectItemDetail(itemId);
         List<Map<String, Object>> events = lineageMapper.selectByItemId(itemId);
         boolean chainValid = checkChainLink(events);
-        String oriId = item == null ? null : String.valueOf(item.get("ori_id"));
-        List<Map<String, Object>> spawnChildren = oriId == null ? List.of()
-                : lineageMapper.selectSpawnChildren(oriId);
+        String localId = item == null ? null : String.valueOf(item.get("local_id"));
+        List<Map<String, Object>> spawnChildren = localId == null ? List.of()
+                : lineageMapper.selectSpawnChildren(localId);
         List<Map<String, Object>> aiEvents = normalizeAiEvents(lineageMapper.selectAiEventsByItemId(itemId));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("itemId", itemId);
-        out.put("oriId", oriId);
+        out.put("localId", localId);
         out.put("chainValid", chainValid);
         out.put("events", events);
         out.put("spawnChildren", spawnChildren);

@@ -41,8 +41,8 @@ public class ItemRecycle implements Serializable {
     @Schema(description = "修改时间")
     private java.util.Date updateTime;
 
-    @Schema(description = "原始Id")
-    private java.lang.String oriId;
+    @Schema(description = "物品初始Id")
+    private java.lang.String localId;
 
     @Schema(description = "物品Id")
     private java.lang.String itemId;

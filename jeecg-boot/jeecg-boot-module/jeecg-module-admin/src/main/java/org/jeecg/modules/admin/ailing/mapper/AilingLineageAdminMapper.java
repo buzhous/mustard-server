@@ -11,14 +11,14 @@ import java.util.Map;
  */
 public interface AilingLineageAdminMapper {
 
-    @Select("SELECT id, ori_id, item_id, event_type, from_uid, to_uid, from_station, to_station, "
-            + "operator, payload, qty, parent_ori, idempotency_key, occurred_at, prev_hash, hash "
+    @Select("SELECT id, local_id, item_id, event_type, from_uid, to_uid, from_station, to_station, "
+            + "operator, payload, qty, parent_local_id, idempotency_key, occurred_at, prev_hash, hash "
             + "FROM tbl_item_lineage WHERE item_id = #{itemId} ORDER BY id ASC")
     List<Map<String, Object>> selectByItemId(@Param("itemId") String itemId);
 
-    @Select("SELECT id, ori_id, item_id, event_type, from_uid, to_uid, operator, qty, parent_ori, occurred_at "
-            + "FROM tbl_item_lineage WHERE parent_ori = #{oriId} ORDER BY id ASC")
-    List<Map<String, Object>> selectSpawnChildren(@Param("oriId") String oriId);
+    @Select("SELECT id, local_id, item_id, event_type, from_uid, to_uid, operator, qty, parent_local_id, occurred_at "
+            + "FROM tbl_item_lineage WHERE parent_local_id = #{localId} ORDER BY id ASC")
+    List<Map<String, Object>> selectSpawnChildren(@Param("localId") String localId);
 
     /**
      * AI 操作事件（P3-3 双源归一）：tbl_ai_chat_message 中 process/receipt 卡

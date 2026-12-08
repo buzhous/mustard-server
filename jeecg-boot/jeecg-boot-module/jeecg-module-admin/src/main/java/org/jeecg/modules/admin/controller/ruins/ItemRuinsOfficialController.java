@@ -66,7 +66,7 @@ public class ItemRuinsOfficialController {
         String tags = buildTags(req.getTags());
         String fields = buildFields(req, level, icon);
 
-        String oriId = IdUtil.getSnowflakeNextIdStr();
+        String localId = IdUtil.getSnowflakeNextIdStr();
         String itemId = IdUtil.getSnowflakeNextIdStr();
         String inventoryId = IdUtil.getSnowflakeNextIdStr();
         String syncId = IdUtil.getSnowflakeNextIdStr();
@@ -74,9 +74,9 @@ public class ItemRuinsOfficialController {
         // 三表顺序落库（低频后台操作；失败按 itemId 清理即可）
         ruinsOfficialMapper.insertInventory(inventoryId, officialUserId, itemId);
         try {
-            ruinsOfficialMapper.insertItemSync(syncId, officialUserId, oriId, itemId, inventoryId,
+            ruinsOfficialMapper.insertItemSync(syncId, officialUserId, localId, itemId, inventoryId,
                     req.getName(), icon, level, price, req.getDescription(), tags, fields);
-            ruinsOfficialMapper.insertItemInfo(itemId, officialUserId, oriId,
+            ruinsOfficialMapper.insertItemInfo(itemId, officialUserId, localId,
                     req.getName(), icon, level, price, req.getDescription(), tags, fields);
         } catch (Exception e) {
             log.error("[RuinsOfficial] 官方建档失败 itemId={}", itemId, e);
@@ -129,7 +129,7 @@ public class ItemRuinsOfficialController {
         if (item == null) {
             return Result.error("官方物品不存在或已删除");
         }
-        String oriId = String.valueOf(item.get("oriId"));
+        String localId = String.valueOf(item.get("localId"));
         int level = req.getLevel() == null ? 1 : Math.max(1, Math.min(5, req.getLevel()));
         BigDecimal price = req.getPrice() == null ? BigDecimal.ZERO : req.getPrice().max(BigDecimal.ZERO);
         String icon = StringUtils.hasText(req.getCoverUrl())
@@ -142,7 +142,7 @@ public class ItemRuinsOfficialController {
         // 三处同步：主档 + 同步行 + 在殷墟待拾取记录（定位传 null 即清空=不再参与附近）
         ruinsOfficialMapper.updateItemInfo(officialUserId, req.getItemId(), name, icon, level, price, description, tags, fields);
         ruinsOfficialMapper.updateItemSync(officialUserId, req.getItemId(), name, icon, level, price, description, tags, fields);
-        ruinsOfficialMapper.updateRuinsActive(oriId, name, icon, level, price, description, tags, fields,
+        ruinsOfficialMapper.updateRuinsActive(localId, name, icon, level, price, description, tags, fields,
                 req.getLatitude(), req.getLongitude());
         return Result.ok("编辑成功，已在殷墟的物品展示同步更新");
     }
@@ -158,13 +158,13 @@ public class ItemRuinsOfficialController {
         if (item == null) {
             return Result.error("官方物品不存在或已删除");
         }
-        String oriId = String.valueOf(item.get("oriId"));
-        if (ruinsOfficialMapper.countActiveShelf(oriId) > 0) {
+        String localId = String.valueOf(item.get("localId"));
+        if (ruinsOfficialMapper.countActiveShelf(localId) > 0) {
             return Result.error("该物品已在殷墟（待拾取），请先收回再丢弃");
         }
         long quantity = item.get("quantity") == null ? 1L : toLong(item.get("quantity"), 1L);
         BigDecimal[] location = parseLocation(str(item.get("fields")));
-        ruinsOfficialMapper.insertRuinsShelf(IdUtil.getSnowflakeNextIdStr(), oriId, itemId, officialUserId,
+        ruinsOfficialMapper.insertRuinsShelf(IdUtil.getSnowflakeNextIdStr(), localId, itemId, officialUserId,
                 str(item.get("name")), str(item.get("icon")),
                 (int) quantity, (int) toLong(item.get("level"), 1L),
                 toDecimal(item.get("price")), str(item.get("description")),
@@ -184,7 +184,7 @@ public class ItemRuinsOfficialController {
         if (item == null) {
             return Result.error("官方物品不存在或已删除");
         }
-        int rows = ruinsOfficialMapper.offShelfByOriId(String.valueOf(item.get("oriId")));
+        int rows = ruinsOfficialMapper.offShelfByLocalId(String.valueOf(item.get("localId")));
         if (rows == 0) {
             return Result.error("该物品当前不在殷墟（无待拾取记录）");
         }
@@ -202,9 +202,9 @@ public class ItemRuinsOfficialController {
         if (item == null) {
             return Result.error("官方物品不存在或已删除");
         }
-        String oriId = String.valueOf(item.get("oriId"));
+        String localId = String.valueOf(item.get("localId"));
         // 级联撤回：在殷墟的待拾取记录一并下架（撤回亦可单独在「殷墟管理」操作）
-        ruinsOfficialMapper.offShelfByOriId(oriId);
+        ruinsOfficialMapper.offShelfByLocalId(localId);
         ruinsOfficialMapper.deleteInventory(itemId, officialUserId);
         ruinsOfficialMapper.deleteItemSync(itemId, officialUserId);
         ruinsOfficialMapper.deleteItemInfo(itemId, officialUserId);

@@ -166,9 +166,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         itemGift.setSenderUserId(userId);
         itemGift.setReceiverUserId(reqVO.getReceiverUserId());
         itemGift.setItemId(reqVO.getItemId());
-        // oriId 服务端派生（不再信任入参）：itemId → tbl_item_sync 权威 oriId
+        // localId 服务端派生（不再信任入参）：itemId → tbl_item_sync 权威 localId
         org.jeecg.modules.app.entity.ItemSync giftSync = itemSyncService.getItemSyncByItemId(reqVO.getItemId());
-        itemGift.setOriId(giftSync == null ? null : giftSync.getOriId());
+        itemGift.setLocalId(giftSync == null ? null : giftSync.getLocalId());
         itemGift.setInventoryId(inventory.getId());
         itemGift.setTotalQuantity(reqVO.getQuantity());
         itemGift.setReceivedQuantity(0);
@@ -195,9 +195,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         itemUserInventoryService.updateItemById(inventory);
 
         // 扣减赠出方本人的 sync 行：同 itemId 存在多用户行（他人已接收持有）时
-        // getItemSyncByItemId(limit 1) 会取错行误改他人数据，必须按 oriId+userId 限定
-        ItemSync itemSync = StrUtil.isNotBlank(itemGift.getOriId())
-                ? itemSyncService.getItemSyncByOriIdAndUserId(itemGift.getOriId(), userId)
+        // getItemSyncByItemId(limit 1) 会取错行误改他人数据，必须按 localId+userId 限定
+        ItemSync itemSync = StrUtil.isNotBlank(itemGift.getLocalId())
+                ? itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), userId)
                 : itemSyncService.getItemSyncByItemId(reqVO.getItemId());
         if (ObjectUtil.isNotEmpty(itemSync)) {
             itemSync.setQuantity(inventory.getQuantity());
@@ -209,7 +209,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
         // MIP 流转账本：赠送发出（custody 挪出到托管；幂等键=赠送单）
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(itemGift.getOriId())
+                .setLocalId(itemGift.getLocalId())
                 .setItemId(itemGift.getItemId())
                 .setEventType(MipEventType.GIFT_OUT.getCode())
                 .setFromUid(LineageService.hashUid(userId))
@@ -313,14 +313,14 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
 
-        // 口径（2026-12-07）：itemId 全局唯一、创建成功后归持有者维护——接收方首次持有该 oriId
-        // 时生成专属 itemId（复制线上物品），线上与各端统一按 itemId 唯一实例维护，oriId 仅作血缘；
-        // 「退回恢复」与「新增上传申请同步」两场景例外，按 oriId+userId 精确命中
+        // 口径（2026-12-07）：itemId 全局唯一、创建成功后归持有者维护——接收方首次持有该 localId
+        // 时生成专属 itemId（复制线上物品），线上与各端统一按 itemId 唯一实例维护，localId 仅作血缘；
+        // 「退回恢复」与「新增上传申请同步」两场景例外，按 localId+userId 精确命中
         ItemUserInventory userInventory;
-        ItemSync userItemSync = itemSyncService.getItemSyncByOriIdAndUserId(itemGift.getOriId(), userId);
+        ItemSync userItemSync = itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), userId);
         String heldItemId;
         if (ObjectUtil.isEmpty(userItemSync)) {
-            // 首次持有：复制线上物品为接收方专属实例（新 itemId），oriId 保持血缘
+            // 首次持有：复制线上物品为接收方专属实例（新 itemId），localId 保持血缘
             ItemInfo receiveInfo = new ItemInfo();
             BeanUtil.copyProperties(itemInfo, receiveInfo);
             receiveInfo.setId(null);
@@ -399,7 +399,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         int receiveSeq = countUserReceivedGift(itemGift.getId(), userId) + 1;
         saveGiftReceiveRecord(itemGift.getId(), userId, receiveQuantity);
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(itemGift.getOriId())
+                .setLocalId(itemGift.getLocalId())
                 .setItemId(heldItemId)
                 .setEventType(MipEventType.GIFT_IN.getCode())
                 .setFromUid(LineageService.hashUid(itemGift.getSenderUserId()))
@@ -418,7 +418,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             ItemStorageIn ship = new ItemStorageIn()
                     .setUserId(itemGift.getSenderUserId())
                     .setItemId(itemGift.getItemId())
-                    .setOriId(itemGift.getOriId())
+                    .setLocalId(itemGift.getLocalId())
                     .setInventoryId(userInventory.getId())
                     .setStationId(info.getStationId())
                     .setSource(StorageInConstant.SOURCE_STORAGE)
@@ -655,9 +655,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 itemUserInventoryService.updateItemById(inventory);
             }
 
-            // 恢复赠出方本人的 sync 行：按 oriId+userId 限定，防止多用户行时取错行
-            ItemSync itemSync = StrUtil.isNotBlank(itemGift.getOriId())
-                    ? itemSyncService.getItemSyncByOriIdAndUserId(itemGift.getOriId(), senderUserId)
+            // 恢复赠出方本人的 sync 行：按 localId+userId 限定，防止多用户行时取错行
+            ItemSync itemSync = StrUtil.isNotBlank(itemGift.getLocalId())
+                    ? itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), senderUserId)
                     : itemSyncService.getItemSyncByItemId(itemGift.getItemId());
             if (ObjectUtil.isNotEmpty(itemSync)) {
                 // 数量回补（与 inventory 一致：创建扣减 → 退回补回）；销毁行随回流转恢复「正常」
@@ -926,9 +926,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         if (itemGift != null) {
             if (ObjectUtil.isNotEmpty(itemGift.getItemId())) {
                 ItemInfo itemInfo = itemInfoService.getById(itemGift.getItemId());
-                if (itemInfo == null && ObjectUtil.isNotEmpty(itemGift.getOriId())) {
-                    ItemSync itemSync = itemSyncService.getItemSyncByOriIdAndUserId(
-                            itemGift.getOriId(), itemGift.getSenderUserId());
+                if (itemInfo == null && ObjectUtil.isNotEmpty(itemGift.getLocalId())) {
+                    ItemSync itemSync = itemSyncService.getItemSyncByLocalIdAndUserId(
+                            itemGift.getLocalId(), itemGift.getSenderUserId());
                     if (itemSync != null) {
                         itemInfo = itemInfoService.getById(itemSync.getItemId());
                     }

@@ -17,22 +17,32 @@ public interface IItemSyncService extends IService<ItemSync> {
     ItemSync getItemSyncByItemId(String itemId);
 
     /**
-     * 根据oriId查询物品同步记录
+     * 根据itemId+userId查询物品同步记录（新口径：上传后所有操作一律以 itemId 定位，
+     * localId 仅 add 首传关联使用）
      *
-     * @param oriId 原始物品ID
-     * @param queueId 队列ID
-     * @return 物品同步记录
-     */
-    ItemSync getItemSyncByOriId(String oriId, String queueId);
-
-    /**
-     * 根据oriId+userId查询物品同步记录
-     *
-     * @param oriId 原始物品ID
+     * @param itemId 物品ID
      * @param userId 用户ID
      * @return 物品同步记录
      */
-    ItemSync getItemSyncByOriIdAndUserId(String oriId, String userId);
+    ItemSync getItemSyncByItemIdAndUserId(String itemId, String userId);
+
+    /**
+     * 根据localId查询物品同步记录
+     *
+     * @param localId 物品初始Id（localId，非唯一）
+     * @param queueId 队列ID
+     * @return 物品同步记录
+     */
+    ItemSync getItemSyncByLocalId(String localId, String queueId);
+
+    /**
+     * 根据localId+userId查询物品同步记录
+     *
+     * @param localId 物品初始Id（localId，非唯一）
+     * @param userId 用户ID
+     * @return 物品同步记录
+     */
+    ItemSync getItemSyncByLocalIdAndUserId(String localId, String userId);
 
     /**
      * 检测线上物品ID是否存在
@@ -79,14 +89,15 @@ public interface IItemSyncService extends IService<ItemSync> {
     boolean syncDelete(ItemSyncReqVO syncVO);
 
     /**
-     * 根据itemId+oriId+userId查询物品同步记录
+     * 根据itemId+localId+userId查询物品同步记录（仅 add 首传关联与殷墟拾取建档使用；
+     * 常规编辑/销毁/删除定位请用 getItemSyncByItemIdAndUserId）
      *
      * @param itemId 物品ID
-     * @param oriId 原始物品ID
+     * @param localId 物品初始Id（localId，非唯一）
      * @param userId 用户ID
      * @return 物品同步记录
      */
-    ItemSync queryItemSyncByItemId(String itemId, String oriId, String userId);
+    ItemSync queryItemSyncByItemId(String itemId, String localId, String userId);
 
     /**
      * 获取下载物品数据（单个）

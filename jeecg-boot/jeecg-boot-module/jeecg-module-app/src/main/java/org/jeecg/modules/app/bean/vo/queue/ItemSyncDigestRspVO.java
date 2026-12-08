@@ -45,7 +45,7 @@ public class ItemSyncDigestRspVO implements Serializable {
         private String itemId;
 
         @Schema(description = "源物品ID")
-        private String oriId;
+        private String localId;
 
         @Schema(description = "物品状态（1正常 3已删除）")
         private Integer status;

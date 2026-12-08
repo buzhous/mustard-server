@@ -230,9 +230,9 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
     }
 
     @Override
-    public ItemInfo queryItemInfoByOriId(String userId, String oriId) {
+    public ItemInfo queryItemInfoByLocalId(String userId, String localId) {
         LambdaQueryWrapper<ItemInfo> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.eq(ItemInfo::getOriId, oriId);
+        queryWrapper.eq(ItemInfo::getLocalId, localId);
         queryWrapper.eq(ItemInfo::getUserId, userId);
         queryWrapper.last("limit 1");
         return this.getOne(queryWrapper);
@@ -245,12 +245,12 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
 
     @Override
     public boolean createItemInfo(ItemInfoCreateVO createVO, String operator) {
-        if (ObjectUtil.isEmpty(createVO.getUserId()) || ObjectUtil.isEmpty(createVO.getOriId())) {
+        if (ObjectUtil.isEmpty(createVO.getUserId()) || ObjectUtil.isEmpty(createVO.getLocalId())) {
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
         validateItemName(createVO.getName());
         validateItemContent(createVO);
-        ItemInfo itemInfo = this.queryItemInfoByOriId(createVO.getUserId(), createVO.getOriId());
+        ItemInfo itemInfo = this.queryItemInfoByLocalId(createVO.getUserId(), createVO.getLocalId());
         if (ObjectUtil.isNotEmpty(itemInfo)) {
             // TODO 存在修改本地恢复风险
             createVO.setItemId(String.valueOf(itemInfo.getId()));
@@ -273,7 +273,7 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
             searchIndexService.rebuild(item.getId());
             // MIP 流转账本：建档 mint（链首事件，幂等键含 itemId 防重复建档污染）
             lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                    .setOriId(createVO.getOriId())
+                    .setLocalId(createVO.getLocalId())
                     .setItemId(String.valueOf(item.getId()))
                     .setEventType(MipEventType.MINT.getCode())
                     .setToUid(LineageService.hashUid(createVO.getUserId()))
@@ -291,7 +291,7 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
     @Override
     public boolean createItemInfoTmp(ItemInfoCreateVO itemInfoCreateVO) {
         // 创建线上物品
-        itemInfoCreateVO.setOriId(itemInfoCreateVO.getOriId());
+        itemInfoCreateVO.setLocalId(itemInfoCreateVO.getLocalId());
         itemInfoCreateVO.setUserId(itemInfoCreateVO.getUserId());
         itemInfoCreateVO.setStatus(ItemStatusEnum.TEMPORARY.getCode());
         itemInfoCreateVO.setCategory("0");

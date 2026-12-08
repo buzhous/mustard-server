@@ -4,8 +4,8 @@ package org.jeecg.modules.app.mip;
  * MIP v1 流转账本事件字典（MIP 协议 5.2 + 10.3 缺陷①，共 10 种）
  * <p>
  * restore（回收站恢复）不记账：custody 未变。
- * destroy（回收站彻底删除）为账本终止事件，其后该 ori_id 不允许新事件；
- * 同 ori_id 重新建档视为新链（新 mint）。
+ * destroy（回收站彻底删除）为账本终止事件，其后该 local_id 不允许新事件；
+ * 同 local_id 重新建档视为新链（新 mint）。
  */
 public enum MipEventType {
 
@@ -27,7 +27,7 @@ public enum MipEventType {
     FLOW_OUT("flow_out", "流转发出"),
     /** 流转接收（两阶段要约被确认时与 flow_out 成对入链：接收方领取视角） */
     FLOW_IN("flow_in", "流转接收"),
-    /** 数量拆分派生新档（跨持有者拆分时接收方新 ori_id） */
+    /** 数量拆分派生新档（跨持有者拆分时接收方新 local_id） */
     SPAWN("spawn", "拆分派生"),
     /** 回收站彻底删除（账本终止事件） */
     DESTROY("destroy", "彻底删除"),

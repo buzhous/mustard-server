@@ -45,7 +45,7 @@ public class OpenWebhookEvent implements Serializable {
     private String opType;
 
     @Schema(description = "物品档案ID")
-    private String oriId;
+    private String localId;
 
     @Schema(description = "投递报文（出域最小集，无 uid 与属性值）")
     private String payload;

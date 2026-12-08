@@ -18,7 +18,7 @@ public interface IItemRuinsService extends IService<ItemRuins> {
     IPage<ItemRuinsListVO> nearbyRuinsPage(double latitude, double longitude, double radiusKm,
                                            Integer pageNo, Integer pageSize, String userId);
 
-    ItemRuins queryRuinByItemId(String itemId, String oriId);
+    ItemRuins queryRuinByItemId(String itemId, String localId);
 
     ItemRuins queryRuinByRuinsId(String ruinsId, String itemId);
 

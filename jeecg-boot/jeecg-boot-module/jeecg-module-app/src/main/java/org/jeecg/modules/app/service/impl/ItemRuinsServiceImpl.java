@@ -142,10 +142,10 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
     }
 
     @Override
-    public ItemRuins queryRuinByItemId(String itemId, String oriId) {
+    public ItemRuins queryRuinByItemId(String itemId, String localId) {
         QueryWrapper<ItemRuins> queryWrapper = new QueryWrapper<>();
         queryWrapper.lambda().eq(ItemRuins::getItemId, itemId);
-        queryWrapper.lambda().eq(ItemRuins::getOriId, oriId);
+        queryWrapper.lambda().eq(ItemRuins::getLocalId, localId);
         queryWrapper.last("limit 1");
         return this.getOne(queryWrapper);
     }
@@ -165,7 +165,7 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
         // 丢入定位：App 销毁时上报（官方上架走独立链路），null=不参与「附近」检索
         itemRuins.setLatitude(latitude);
         itemRuins.setLongitude(longitude);
-        ItemRuins ruinExist = queryRuinByItemId(itemRuins.getItemId(), itemRuins.getOriId());
+        ItemRuins ruinExist = queryRuinByItemId(itemRuins.getItemId(), itemRuins.getLocalId());
         if (ruinExist == null) {
             itemRuins.setStatus(RuinsStatusEnum.NOT_PICKUP.getCode());
             // 丢弃成功先入审核池(audit_status=0)：Redis 队列异步自动审核，通过前广场不可见
@@ -240,10 +240,10 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
             throw new AppException(ExceptionEnum.RUINS_ALREADY_PICKED);
         }
 
-        // c) 物品同步进拾取者名下（oriId保持，userId换成拾取者，数量取殷墟记录）
+        // c) 物品同步进拾取者名下（localId保持，userId换成拾取者，数量取殷墟记录）
         ItemSyncReqVO syncVO = FieldElementUtil.convertObject(ruins, new ItemSyncReqVO());
         syncVO.setUserId(userId);
-        syncVO.setOriId(ruins.getOriId());
+        syncVO.setLocalId(ruins.getLocalId());
         syncVO.setQuantity(ruins.getQuantity());
         ItemSync itemSync = itemSyncService.syncFromRuins(syncVO);
         // 更新殷墟记录关联新itemId
@@ -251,7 +251,7 @@ public class ItemRuinsServiceImpl extends ServiceImpl<ItemRuinsMapper, ItemRuins
 
         // MIP 流转账本：殷墟拾取（custody 交接，幂等键=殷墟记录，重试零重复）
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(ruins.getOriId())
+                .setLocalId(ruins.getLocalId())
                 .setItemId(itemSync.getItemId())
                 .setEventType(MipEventType.RUINS_PICK.getCode())
                 .setFromUid(LineageService.hashUid(ruins.getUserId()))

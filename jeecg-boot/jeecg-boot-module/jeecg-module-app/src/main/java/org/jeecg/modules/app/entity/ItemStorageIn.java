@@ -43,8 +43,8 @@ public class ItemStorageIn implements Serializable {
     @Schema(description = "物品Id")
     private String itemId;
 
-    @Schema(description = "物品原始Id")
-    private String oriId;
+    @Schema(description = "物品初始Id")
+    private String localId;
 
     @Schema(description = "库存Id")
     private String inventoryId;

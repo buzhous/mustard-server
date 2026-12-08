@@ -41,8 +41,8 @@ public class ItemRuinsAdmin implements Serializable {
     @Schema(description = "修改时间")
     private java.util.Date updateTime;
 
-    @Schema(description = "原始Id")
-    private String oriId;
+    @Schema(description = "物品初始Id")
+    private String localId;
 
     @Schema(description = "物品编码")
     private String itemId;

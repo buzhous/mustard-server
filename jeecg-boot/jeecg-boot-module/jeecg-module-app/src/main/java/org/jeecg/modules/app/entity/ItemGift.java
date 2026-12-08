@@ -48,7 +48,7 @@ public class ItemGift implements Serializable {
     private String itemId;
 
     @Schema(description = "物品原始ID")
-    private String oriId;
+    private String localId;
 
     @Schema(description = "库存ID")
     private String inventoryId;

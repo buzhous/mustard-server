@@ -25,12 +25,12 @@ public interface AilingItemAdminMapper {
             + "<if test='createTimeEnd != null'> AND i.create_time &lt;= #{createTimeEnd}</if>"
             + "<if test='source != null and source != \"\"'> AND i.source = #{source}</if>"
             + "<if test='uid != null and uid != \"\"'> AND i.user_id = #{uid}</if>"
-            + "<if test='oriId != null and oriId != \"\"'> AND i.ori_id = #{oriId}</if>";
+            + "<if test='localId != null and localId != \"\"'> AND i.local_id = #{localId}</if>";
 
     /**
      * 在库物品分页（view=normal）：tbl_item_info + 存在未销毁同步记录过滤（与 App 检索口径一致）
      */
-    @Select("<script>SELECT CAST(i.id AS CHAR) AS id, i.ori_id, i.name, i.icon, i.category, i.fields, i.level, i.quantity, "
+    @Select("<script>SELECT CAST(i.id AS CHAR) AS id, i.local_id, i.name, i.icon, i.category, i.fields, i.level, i.quantity, "
             + "i.price, i.status, i.source, i.user_id, i.station_id, i.station_type, i.create_time, i.update_time "
             + "FROM tbl_item_info i "
             + "WHERE EXISTS (SELECT 1 FROM tbl_item_sync s WHERE s.item_id = CAST(i.id AS CHAR) COLLATE utf8mb4_general_ci "
@@ -52,28 +52,28 @@ public interface AilingItemAdminMapper {
                                                @Param("createTimeStart") Date createTimeStart,
                                                @Param("createTimeEnd") Date createTimeEnd,
                                                @Param("source") String source, @Param("uid") String uid,
-                                               @Param("oriId") String oriId,
+                                               @Param("localId") String localId,
                                                @Param("orderBy") String orderBy,
                                                @Param("orderDir") String orderDir);
 
     /**
      * 回收站物品分页（view=recycle）：tbl_item_recycle 直查（status=0 在站内，不入索引）
      */
-    @Select("<script>SELECT CAST(r.id AS CHAR) AS id, r.ori_id, r.item_id, r.name, r.icon, r.category_id AS category, r.quantity, "
+    @Select("<script>SELECT CAST(r.id AS CHAR) AS id, r.local_id, r.item_id, r.name, r.icon, r.category_id AS category, r.quantity, "
             + "r.user_id, r.station_id, r.status, r.create_time "
             + "FROM tbl_item_recycle r WHERE r.status = 0 "
             + "<if test='itemId != null and itemId != \"\"'> AND r.item_id = #{itemId}</if>"
             + "<if test='keyword != null and keyword != \"\"'> AND r.name like concat('%',#{keyword},'%')</if>"
             + "<if test='category != null and category != \"\"'> AND r.category_id = #{category}</if>"
             + "<if test='uid != null and uid != \"\"'> AND r.user_id = #{uid}</if>"
-            + "<if test='oriId != null and oriId != \"\"'> AND r.ori_id = #{oriId}</if>"
+            + "<if test='localId != null and localId != \"\"'> AND r.local_id = #{localId}</if>"
             + "<if test='createTimeStart != null'> AND r.create_time &gt;= #{createTimeStart}</if>"
             + "<if test='createTimeEnd != null'> AND r.create_time &lt;= #{createTimeEnd}</if>"
             + " ORDER BY r.create_time DESC "
             + "</script>")
     List<Map<String, Object>> selectRecyclePage(PageArgs page, @Param("itemId") String itemId,
                                                 @Param("keyword") String keyword, @Param("category") String category,
-                                                @Param("uid") String uid, @Param("oriId") String oriId,
+                                                @Param("uid") String uid, @Param("localId") String localId,
                                                 @Param("createTimeStart") Date createTimeStart,
                                                 @Param("createTimeEnd") Date createTimeEnd);
 

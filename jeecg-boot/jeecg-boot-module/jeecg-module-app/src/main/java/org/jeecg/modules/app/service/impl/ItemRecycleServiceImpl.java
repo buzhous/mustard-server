@@ -112,7 +112,7 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         }
         // 恢复原物品同步记录与库存
         ItemSync exist = itemSyncMapper.selectOne(new QueryWrapper<ItemSync>().lambda()
-                .eq(ItemSync::getOriId, recycle.getOriId())
+                .eq(ItemSync::getLocalId, recycle.getLocalId())
                 .eq(ItemSync::getUserId, userId)
                 .eq(ItemSync::getItemId, recycle.getItemId())
                 .last("limit 1"));
@@ -195,7 +195,7 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         this.baseMapper.deleteById(recycle.getId());
         // 软墓碑（隐私收敛 + 广播保留）：清除内容列保留 id/status，
         // needDeleteList 持续广播彻底删除事件，90 天 GC 后物理出库
-        itemSyncMapper.markPurgedIfDestroyed(recycle.getOriId(), userId,
+        itemSyncMapper.markPurgedIfDestroyed(recycle.getLocalId(), userId,
                 recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
         // MIP 流转账本：彻底删除（账本终止事件；幂等键=回收站记录）
         appendPurgeLineage(recycle, LineageService.OPERATOR_USER);
@@ -214,7 +214,7 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         for (ItemRecycle recycle : all) {
             this.baseMapper.deleteById(recycle.getId());
             // 软墓碑：清除内容保留广播载体（同 purgeRecycle）
-            itemSyncMapper.markPurgedIfDestroyed(recycle.getOriId(), userId,
+            itemSyncMapper.markPurgedIfDestroyed(recycle.getLocalId(), userId,
                     recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
             // MIP 流转账本：用户主动清空同样为 destroy 终止事件（operator=user）
             appendPurgeLineage(recycle, LineageService.OPERATOR_USER);
@@ -236,7 +236,7 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         for (ItemRecycle recycle : expired) {
             this.baseMapper.deleteById(recycle.getId());
             // 软墓碑：恢复窗口已过（30 天），清除内容保留广播载体（同 purgeRecycle）
-            itemSyncMapper.markPurgedIfDestroyed(recycle.getOriId(), recycle.getUserId(),
+            itemSyncMapper.markPurgedIfDestroyed(recycle.getLocalId(), recycle.getUserId(),
                     recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
             // MIP 流转账本：超期自动清除同样为 destroy 终止事件（operator=system）
             appendPurgeLineage(recycle, LineageService.OPERATOR_SYSTEM);
@@ -248,11 +248,11 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
     }
 
     /**
-     * 彻底删除记账：destroy 为账本终止事件，其后该 ori_id 不允许新事件（协议 5.2）
+     * 彻底删除记账：destroy 为账本终止事件，其后该 local_id 不允许新事件（协议 5.2）
      */
     private void appendPurgeLineage(ItemRecycle recycle, String operator) {
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setOriId(recycle.getOriId())
+                .setLocalId(recycle.getLocalId())
                 .setItemId(recycle.getItemId())
                 .setEventType(MipEventType.DESTROY.getCode())
                 .setFromUid(LineageService.hashUid(recycle.getUserId()))

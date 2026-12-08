@@ -28,7 +28,7 @@ import java.util.List;
  * ItemWritePort / ItemReadPort 桥接实现：
  * 写路径内部完成原 AiAgentService.resolveCredential 全部逻辑（readwrite + ai_assistant 标记优先，
  * 其次任意启用 readwrite，无则自动创建 AI 专属凭据）并生成幂等键，透传 AppOpenService.addItem；
- * 读路径透传 AppOpenService.stats/itemDetail/lineage 与 IItemInfoService.listByCondition/queryItemInfoByOriId，
+ * 读路径透传 AppOpenService.stats/itemDetail/lineage 与 IItemInfoService.listByCondition/queryItemInfoByLocalId，
  * 并把 Page&lt;ItemInfo&gt;/ItemInfo 映射为 Page&lt;AiItemRow&gt;/AiItemRow。
  */
 @Slf4j
@@ -260,7 +260,6 @@ public class AiItemPortImpl implements ItemWritePort, ItemReadPort {
     private AiItemRow toRow(ItemInfo item) {
         return new AiItemRow()
                 .setId(item.getId())
-                .setOriId(item.getOriId())
                 .setName(item.getName())
                 .setCategory(item.getCategory())
                 .setIcon(item.getIcon())

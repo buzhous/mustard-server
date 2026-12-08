@@ -1,5 +1,6 @@
 package org.jeecg.modules.app.bean.vo.queue;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -25,8 +26,9 @@ public class ItemSyncReqVO implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    @Schema(description = "初始ID", requiredMode = Schema.RequiredMode.REQUIRED)
-    private String oriId;
+    @Schema(description = "物品初始Id（localId，非唯一；仅 add 首传与服务端 makeSyncId 建立关联使用，后续操作一律以 itemId 定位，可不传）", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+    @JsonAlias("oriId") // 兼容旧 App 队列 payload_json 中的 'oriId' 键
+    private String localId;
 
     @Schema(description = "物品ID", requiredMode = Schema.RequiredMode.REQUIRED)
     private String itemId;

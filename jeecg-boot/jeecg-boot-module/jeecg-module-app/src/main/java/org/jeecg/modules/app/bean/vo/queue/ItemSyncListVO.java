@@ -19,7 +19,7 @@ public class ItemSyncListVO implements Serializable {
     private static final long serialVersionUID = 1L;
 
     @Schema(description = "初始ID")
-    private String oriId;
+    private String localId;
 
     @Schema(description = "物品ID")
     private String itemId;

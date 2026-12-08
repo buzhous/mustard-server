@@ -34,8 +34,8 @@ public class ItemLineage implements Serializable {
     @Schema(description = "id")
     private Long id;
 
-    @Schema(description = "物品全局唯一标识")
-    private String oriId;
+    @Schema(description = "物品初始Id（localId，非唯一；全局唯一定位以服务端 itemId 为准）")
+    private String localId;
 
     @Schema(description = "物品行Id(tbl_item_info.id,事件关联辅助列,不入哈希)")
     private String itemId;
@@ -64,10 +64,10 @@ public class ItemLineage implements Serializable {
     @Schema(description = "事件涉及数量(数量拆分场景)")
     private Integer qty;
 
-    @Schema(description = "拆分派生时的父物品oriId(spawn事件)")
-    private String parentOri;
+    @Schema(description = "拆分派生时的父物品localId(spawn事件)")
+    private String parentLocalId;
 
-    @Schema(description = "幂等键:ori_id+event_type+业务单号,唯一约束防重放")
+    @Schema(description = "幂等键:local_id+event_type+业务单号,唯一约束防重放")
     private String idempotencyKey;
 
     @JsonFormat(timezone = "GMT+8", pattern = "yyyy-MM-dd HH:mm:ss")
