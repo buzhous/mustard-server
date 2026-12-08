@@ -138,6 +138,16 @@ public class ItemGiftController {
         return Result.OK(result);
     }
 
+    @Operation(summary = "已领撤回（撤回全部已领取数量，赠出方按原实例合并）")
+    @PostMapping(value = "/revokeReceived")
+    public Result<Map<String, Object>> revokeReceived(@RequestParam String giftId) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        return Result.OK(itemGiftService.revokeReceived(giftId, loginUser.getId()));
+    }
+
     @Operation(summary = "赠送记录列表")
     @GetMapping(value = "/list")
     public Result<Page<ItemGiftListVO>> list(@RequestParam(defaultValue = "1") Integer pageNo,

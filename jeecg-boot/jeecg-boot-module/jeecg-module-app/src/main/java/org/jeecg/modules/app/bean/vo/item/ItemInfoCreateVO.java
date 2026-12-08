@@ -27,8 +27,7 @@ public class ItemInfoCreateVO implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    @Schema(description = "物品初始Id（localId，非唯一；建档侧首传关联/血缘锚点：makeSyncId 与 open 平台入库时写入，后续定位与操作一律以 itemId 为准，客户端传入一律忽略）", requiredMode = Schema.RequiredMode.REQUIRED)
-    @JsonAlias("oriId") // 兼容旧调用方仍传 'oriId' 键
+    @Schema(description = "物品本地Id（localId，非唯一；建档侧首传关联/血缘锚点：makeSyncId 与 open 平台入库时写入，后续定位与操作一律以 itemId 为准，客户端传入一律忽略）", requiredMode = Schema.RequiredMode.REQUIRED)
     private String localId;
 
     @Schema(description = "物品ID", requiredMode = Schema.RequiredMode.REQUIRED)

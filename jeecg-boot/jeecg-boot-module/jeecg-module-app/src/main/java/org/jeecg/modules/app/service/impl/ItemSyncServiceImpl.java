@@ -138,7 +138,7 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         return this.getOne(queryWrapper);
     }
 
-    // 检查物品初始Id+用户ID查找是否存在
+    // 检查物品本地Id+用户ID查找是否存在
     @Override
     public ItemSync getItemSyncByLocalIdAndUserId(String localId, String userId) {
         LambdaQueryWrapper<ItemSync> queryWrapper = new QueryWrapper<ItemSync>().lambda();
@@ -157,14 +157,14 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
                 return itemSync;
             }
         }
-        // 检查是否存在队列id+物品初始Id
+        // 检查是否存在队列id+物品本地Id
         if (ObjectUtil.isNotEmpty(syncVO.getQueueId()) && ObjectUtil.isNotEmpty(syncVO.getLocalId())) {
             ItemSync itemSync = this.getItemSyncByLocalId(syncVO.getLocalId(), syncVO.getInventoryId());
             if (ObjectUtil.isNotEmpty(itemSync)) {
                 return itemSync;
             }
         }
-        // 检查物品初始Id+用户ID查找是否存在
+        // 检查物品本地Id+用户ID查找是否存在
         if (ObjectUtil.isNotEmpty(syncVO.getLocalId()) && ObjectUtil.isNotEmpty(syncVO.getUserId())) {
             ItemSync itemSync = this.getItemSyncByLocalIdAndUserId(syncVO.getLocalId(), syncVO.getUserId());
             if (ObjectUtil.isNotEmpty(itemSync)) {
@@ -469,6 +469,13 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         itemSyncUpdate.setVersion(ObjectUtil.defaultIfNull(version,
                 ObjectUtil.defaultIfNull(itemSyncExist.getVersion(), 1) + 1));
         this.updateById(itemSyncUpdate);
+
+        // 同步物品档案数量（D-3 修复）：App 详情/列表读 info 表，部分销毁扣减需同步 info.quantity
+        ItemInfo destroyPartInfo = itemInfoService.getById(itemSyncExist.getItemId());
+        if (ObjectUtil.isNotEmpty(destroyPartInfo)) {
+            destroyPartInfo.setQuantity(inventoryQuantity - destroyQuantity);
+            itemInfoService.updateById(destroyPartInfo);
+        }
 
         // 扣减数量的物品掉入殷墟公海（同一物品多次部分销毁自动累加）
         // 或进入本人独立回收站（每条删除独立成记录）

@@ -20,7 +20,7 @@ public final class MipInstanceBuilder {
     /**
      * 装配 MIP 实例
      *
-     * @param localId          物品初始Id（localId，非唯一；全局唯一定位以服务端 itemId 为准）
+     * @param localId          物品本地Id（localId，非唯一；全局唯一定位以服务端 itemId 为准）
      * @param schemaId       模板标识（topic_{topicId}），可为 null
      * @param profileVersion Profile 版本
      * @param fieldsJson     物品 fields（应已含 sensitivity）

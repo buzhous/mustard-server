@@ -194,11 +194,13 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         inventory.setQuantity(inventoryQuantity - reqVO.getQuantity());
         itemUserInventoryService.updateItemById(inventory);
 
-        // 扣减赠出方本人的 sync 行：同 itemId 存在多用户行（他人已接收持有）时
-        // getItemSyncByItemId(limit 1) 会取错行误改他人数据，必须按 localId+userId 限定
-        ItemSync itemSync = StrUtil.isNotBlank(itemGift.getLocalId())
-                ? itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), userId)
-                : itemSyncService.getItemSyncByItemId(reqVO.getItemId());
+        // 同步赠出方物品档案数量（D-3）：create 即扣库存，info 需与 inventory/sync 一致
+        syncInfoQuantity(reqVO.getItemId(), inventory.getQuantity());
+
+        // 扣减赠出方本人的 sync 行：新口径 itemId 全局唯一，按 itemId+userId 精确定位。
+        // 不可用 localId+userId：拆分链各实例复制同一 localId，同一用户持有多行同 localId 时
+        // limit 1 会取错行（扣根行漏扣实际赠出行）
+        ItemSync itemSync = itemSyncService.getItemSyncByItemIdAndUserId(reqVO.getItemId(), userId);
         if (ObjectUtil.isNotEmpty(itemSync)) {
             itemSync.setQuantity(inventory.getQuantity());
             if (inventory.getQuantity() <= 0) {
@@ -313,14 +315,14 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
 
-        // 口径（2026-12-07）：itemId 全局唯一、创建成功后归持有者维护——接收方首次持有该 localId
-        // 时生成专属 itemId（复制线上物品），线上与各端统一按 itemId 唯一实例维护，localId 仅作血缘；
-        // 「退回恢复」与「新增上传申请同步」两场景例外，按 localId+userId 精确命中
+        // 口径（2026-12-08）：接收（含转赠回流）一律不跨单合并（物品赠出后可能被修改，
+        // 内容以各实例为准）；仅同一赠送单多批领取合并到首批实例
+        //（tbl_item_gift_receive.item_id 定位，数量累加、内容以首批为准）
         ItemUserInventory userInventory;
-        ItemSync userItemSync = itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), userId);
+        ItemSync userItemSync = findPriorReceivedSync(itemGift.getId(), userId);
         String heldItemId;
         if (ObjectUtil.isEmpty(userItemSync)) {
-            // 首次持有：复制线上物品为接收方专属实例（新 itemId），localId 保持血缘
+            // 首领：复制线上物品为接收方专属实例（新 itemId）
             ItemInfo receiveInfo = new ItemInfo();
             BeanUtil.copyProperties(itemInfo, receiveInfo);
             receiveInfo.setId(null);
@@ -357,7 +359,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             newItemSync.setUpdateTime(new Date());
             itemSyncService.save(newItemSync);
         } else {
-            // 已持有同源物品：合并到既有实例，数量累加；销毁行（全量赠出后）随回流转恢复有效
+            // 同单多批领取：合并到首批实例，数量累加；销毁行（全量赠出后）随回流转恢复有效
             heldItemId = userItemSync.getItemId();
             userInventory = itemUserInventoryService.queryUserItem(userId, heldItemId);
             if (ObjectUtil.isEmpty(userInventory)) {
@@ -384,6 +386,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             }
             userItemSync.setUpdateTime(new Date());
             itemSyncService.updateById(userItemSync);
+
+            // 同步接收方物品档案数量（D-3）：合并领取累加时 info 需与 inventory/sync 一致
+            syncInfoQuantity(heldItemId, userItemSync.getQuantity());
         }
 
         itemGift.setReceivedQuantity(itemGift.getReceivedQuantity() + receiveQuantity);
@@ -397,7 +402,7 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
         // MIP 流转账本：赠送领取（custody 交接；幂等键=赠送单+领取人+第N次领取）
         int receiveSeq = countUserReceivedGift(itemGift.getId(), userId) + 1;
-        saveGiftReceiveRecord(itemGift.getId(), userId, receiveQuantity);
+        saveGiftReceiveRecord(itemGift.getId(), userId, receiveQuantity, heldItemId);
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
                 .setLocalId(itemGift.getLocalId())
                 .setItemId(heldItemId)
@@ -486,6 +491,200 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         this.updateById(itemGift);
 
         return true;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> revokeReceived(String giftId, String userId) {
+        ItemGift itemGift = this.getById(giftId);
+        if (ObjectUtil.isEmpty(itemGift)) {
+            throw new AppException(ExceptionEnum.GIFT_NOT_EXIST);
+        }
+        if (!userId.equals(itemGift.getSenderUserId())) {
+            throw new AppException(ExceptionEnum.GIFT_NOT_BELONG_TO_USER);
+        }
+        // 惰性过期翻转（未领取部分先按既有口径处理：过期部分已退库存）
+        expireIfNeeded(itemGift);
+        // 仅已产生领取的赠送单可撤回已领数量（未领取撤回走 cancelGift）
+        if (GiftStatusEnum.FULL_RECEIVED.getCode() != itemGift.getStatus()
+                && GiftStatusEnum.PARTIAL_RECEIVED.getCode() != itemGift.getStatus()) {
+            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+        }
+        // 并发防护：条件更新抢占处理权（防与领取/响应竞态）
+        boolean locked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+                .eq(ItemGift::getId, giftId)
+                .in(ItemGift::getStatus, GiftStatusEnum.FULL_RECEIVED.getCode(),
+                        GiftStatusEnum.PARTIAL_RECEIVED.getCode())
+                .set(ItemGift::getUpdateTime, new Date()));
+        if (!locked) {
+            throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
+        }
+
+        int revokeTotal = ObjectUtil.isEmpty(itemGift.getReceivedQuantity())
+                ? 0 : itemGift.getReceivedQuantity();
+
+        // 1) 扣减各接收方实例（每批领取记录逐条扣减，扣到 0 → 销毁态）
+        List<ItemGiftReceive> receives = itemGiftReceiveMapper.selectList(
+                new LambdaQueryWrapper<ItemGiftReceive>().eq(ItemGiftReceive::getGiftId, giftId));
+        for (ItemGiftReceive receive : receives) {
+            deductReceiverInstance(receive, itemGift);
+        }
+
+        // 2) 赠出方合并（口径：物品撤回则合并；三级目标：原实例 → 同源 ori 实例 → 新建）
+        String mergedItemId = mergeBackToSender(itemGift, userId, revokeTotal);
+
+        itemGift.setReceivedQuantity(0);
+        itemGift.setStatus(GiftStatusEnum.CANCELLED.getCode());
+        itemGift.setCancelTime(new Date());
+        itemGift.setUpdateTime(new Date());
+        this.updateById(itemGift);
+
+        // 3) 账本：custody 回归赠出方（单事件记总量；接收方侧逐批已分别记账）
+        lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
+                .setLocalId(itemGift.getLocalId())
+                .setItemId(mergedItemId)
+                .setEventType(MipEventType.GIFT_REVOKE.getCode())
+                .setToUid(LineageService.hashUid(userId))
+                .setOperator(LineageService.OPERATOR_USER)
+                .setQty(revokeTotal)
+                .setIdempotencyKey("gift_revoke_in:" + itemGift.getId()));
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("giftId", giftId);
+        data.put("revokeTotal", revokeTotal);
+        data.put("mergedItemId", mergedItemId);
+        return data;
+    }
+
+    /**
+     * 撤回扣减单个接收方实例：按领取记录扣数量（0 → 销毁态），库存/档案同步并记接收方侧账本
+     */
+    private void deductReceiverInstance(ItemGiftReceive receive, ItemGift itemGift) {
+        String targetItemId = StrUtil.isNotBlank(receive.getItemId())
+                ? receive.getItemId()
+                : resolveLegacyReceiveItemId(receive, itemGift);
+        if (StrUtil.isBlank(targetItemId)) {
+            return;
+        }
+        ItemSync receiverSync = itemSyncService.getItemSyncByItemIdAndUserId(targetItemId, receive.getUserId());
+        if (ObjectUtil.isEmpty(receiverSync)) {
+            // 接收方实例已不存在（丢弃/彻底删除）：无需扣减
+            return;
+        }
+        int qty = Math.min(receive.getQuantity(), receiverSync.getQuantity());
+        int remain = receiverSync.getQuantity() - qty;
+        receiverSync.setQuantity(remain);
+        if (remain <= 0) {
+            receiverSync.setStatus(SyncStatusEnum.DESTROYED.getCode());
+        }
+        receiverSync.setUpdateTime(new Date());
+        itemSyncService.updateById(receiverSync);
+        ItemUserInventory inv = itemUserInventoryService.queryUserItem(receive.getUserId(), targetItemId);
+        if (ObjectUtil.isNotEmpty(inv)) {
+            inv.setQuantity(remain);
+            itemUserInventoryService.updateItemById(inv);
+        }
+        syncInfoQuantity(targetItemId, remain);
+        // 接收方侧账本（幂等键=领取记录）
+        lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
+                .setLocalId(itemGift.getLocalId())
+                .setItemId(targetItemId)
+                .setEventType(MipEventType.GIFT_REVOKE.getCode())
+                .setFromUid(LineageService.hashUid(receive.getUserId()))
+                .setToUid(LineageService.hashUid(itemGift.getSenderUserId()))
+                .setOperator(LineageService.OPERATOR_USER)
+                .setQty(qty)
+                .setIdempotencyKey("gift_revoke_out:" + receive.getId()));
+    }
+
+    /**
+     * 旧领取记录兼容（item_id 列上线前）：按赠送单 localId+user 定位旧口径实例
+     */
+    private String resolveLegacyReceiveItemId(ItemGiftReceive receive, ItemGift itemGift) {
+        if (StrUtil.isBlank(itemGift.getLocalId())) {
+            return null;
+        }
+        ItemSync legacy = itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), receive.getUserId());
+        return legacy == null ? null : legacy.getItemId();
+    }
+
+    /**
+     * 赠出方合并（撤回口径）：优先回归赠出方原实例（quantity 加回，销毁态复活）；
+     * 原实例已不在（丢弃/彻底删除）→ 按新增处理（复制原档案新建独立实例）
+     *
+     * @return 合并/新增目标实例 itemId
+     */
+    private String mergeBackToSender(ItemGift itemGift, String senderUserId, int total) {
+        ItemSync senderSync = itemSyncService.getItemSyncByItemIdAndUserId(itemGift.getItemId(), senderUserId);
+        if (ObjectUtil.isNotEmpty(senderSync)) {
+            int newQty = senderSync.getQuantity() + total;
+            senderSync.setQuantity(newQty);
+            if (senderSync.getStatus() != null
+                    && SyncStatusEnum.DESTROYED.getCode() == senderSync.getStatus()) {
+                senderSync.setStatus(SyncStatusEnum.SUCCESS.getCode());
+            }
+            senderSync.setUpdateTime(new Date());
+            itemSyncService.updateById(senderSync);
+            // 库存同步回补（create 扣的是 inventory，撤回合并需一并恢复）
+            ItemUserInventory senderInv =
+                    itemUserInventoryService.queryUserItem(senderUserId, senderSync.getItemId());
+            if (ObjectUtil.isNotEmpty(senderInv)) {
+                senderInv.setQuantity(senderInv.getQuantity() + total);
+                itemUserInventoryService.updateItemById(senderInv);
+            }
+            syncInfoQuantity(senderSync.getItemId(), newQty);
+            return senderSync.getItemId();
+        }
+        // ③ 原实例不在：按新增处理（复制原档案新建实例）
+        ItemInfo originInfo = itemInfoService.getById(itemGift.getItemId());
+        ItemInfo newInfo = new ItemInfo();
+        if (ObjectUtil.isNotEmpty(originInfo)) {
+            BeanUtil.copyProperties(originInfo, newInfo);
+            newInfo.setId(null);
+        }
+        newInfo.setUserId(senderUserId);
+        newInfo.setQuantity(total);
+        newInfo.setCreateTime(new Date());
+        newInfo.setUpdateTime(new Date());
+        itemInfoService.save(newInfo);
+        String heldItemId = String.valueOf(newInfo.getId());
+        ItemUserInventory inv = new ItemUserInventory();
+        inv.setItemId(heldItemId);
+        inv.setUserId(senderUserId);
+        inv.setQuantity(total);
+        inv.setStatus(0);
+        inv.setIsDrop(0);
+        inv.setIsSync(0);
+        inv.setCreateTime(new Date());
+        inv.setGetTime(new Date());
+        itemUserInventoryService.save(inv);
+        ItemSync newSync = new ItemSync();
+        ItemSync originRow = itemSyncService.getItemSyncByItemId(itemGift.getItemId());
+        if (ObjectUtil.isNotEmpty(originRow)) {
+            BeanUtil.copyProperties(originRow, newSync);
+            newSync.setId(null);
+        }
+        if (ObjectUtil.isNotEmpty(originInfo)) {
+            // 原行不在（彻底删除）时从原档案补齐非空字段；
+            // categoryId 无原始来源，以档案分类名回填兜底
+            newSync.setCategoryId(originInfo.getCategory());
+            newSync.setName(originInfo.getName());
+            newSync.setIcon(originInfo.getIcon());
+            newSync.setLevel(originInfo.getLevel());
+            newSync.setDescription(originInfo.getDescription());
+        }
+        newSync.setItemId(heldItemId);
+        newSync.setUserId(senderUserId);
+        newSync.setLocalId(itemGift.getLocalId());
+        newSync.setQuantity(total);
+        newSync.setSyncStatus(SyncStatusEnum.UNSYNCED.getCode());
+        newSync.setStatus(SyncStatusEnum.SUCCESS.getCode());
+        newSync.setInventoryId(inv.getId());
+        newSync.setVersion(1);
+        newSync.setCreateTime(new Date());
+        newSync.setUpdateTime(new Date());
+        itemSyncService.save(newSync);
+        return heldItemId;
     }
 
     @Override
@@ -632,6 +831,20 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     }
 
     /** 退回剩余托管库存并恢复同步状态（撤回/拒绝/过期翻转共用） */
+    /**
+     * 同步物品档案（tbl_item_info）数量：库存扣减/恢复/累加时保持 info 与 inventory/sync
+     * 三表数量一致（D-3 修复：App 详情/列表读 info，缺失同步会显示旧数量）
+     */
+    private void syncInfoQuantity(String itemId, int newQuantity) {
+        ItemInfo info = itemInfoService.getById(itemId);
+        if (ObjectUtil.isEmpty(info)) {
+            return;
+        }
+        info.setQuantity(Math.max(newQuantity, 0));
+        info.setUpdateTime(new Date());
+        itemInfoService.updateById(info);
+    }
+
     private void returnRemainingStock(ItemGift itemGift) {
         int remainQuantity = itemGift.getTotalQuantity()
                 - (itemGift.getReceivedQuantity() == null ? 0 : itemGift.getReceivedQuantity());
@@ -655,10 +868,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 itemUserInventoryService.updateItemById(inventory);
             }
 
-            // 恢复赠出方本人的 sync 行：按 localId+userId 限定，防止多用户行时取错行
-            ItemSync itemSync = StrUtil.isNotBlank(itemGift.getLocalId())
-                    ? itemSyncService.getItemSyncByLocalIdAndUserId(itemGift.getLocalId(), senderUserId)
-                    : itemSyncService.getItemSyncByItemId(itemGift.getItemId());
+            // 恢复赠出方本人的 sync 行：新口径按 itemId+userId 精确定位（create 扣的就是该实例行；
+            // localId+userId 在同 localId 多行时会 limit 1 取错行）
+            ItemSync itemSync = itemSyncService.getItemSyncByItemIdAndUserId(itemGift.getItemId(), senderUserId);
             if (ObjectUtil.isNotEmpty(itemSync)) {
                 // 数量回补（与 inventory 一致：创建扣减 → 退回补回）；销毁行随回流转恢复「正常」
                 // （status 语义见 ItemStatusEnum：0 临时 / 1 正常 / 3 销毁）
@@ -669,6 +881,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 itemSync.setUpdateTime(new Date());
                 itemSyncService.updateById(itemSync);
             }
+
+            // 恢复赠出方物品档案数量（D-3）：与 inventory 恢复后的数量保持一致
+            syncInfoQuantity(itemGift.getItemId(), inventory.getQuantity());
         }
     }
 
@@ -962,9 +1177,31 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         return Math.toIntExact(itemGiftReceiveMapper.selectCount(queryWrapper));
     }
 
-    private void saveGiftReceiveRecord(String giftId, String userId, int quantity) {
+    /**
+     * 同单多批领取定位：该用户对本赠送单的首批领取实例（tbl_item_gift_receive.item_id）。
+     * 旧记录（item_id 列上线前）回退赠送单 localId+user 定位；首领返回 null
+     */
+    private ItemSync findPriorReceivedSync(String giftId, String userId) {
+        ItemGiftReceive first = itemGiftReceiveMapper.selectOne(
+                new LambdaQueryWrapper<ItemGiftReceive>()
+                        .eq(ItemGiftReceive::getGiftId, giftId)
+                        .eq(ItemGiftReceive::getUserId, userId)
+                        .orderByAsc(ItemGiftReceive::getReceiveTime)
+                        .last("limit 1"));
+        if (ObjectUtil.isEmpty(first)) {
+            return null;
+        }
+        if (StrUtil.isNotBlank(first.getItemId())) {
+            return itemSyncService.getItemSyncByItemIdAndUserId(first.getItemId(), userId);
+        }
+        // 旧记录（item_id 为空）按新口径视为首领：新建独立实例，不再跨记录合并
+        return null;
+    }
+
+    private void saveGiftReceiveRecord(String giftId, String userId, int quantity, String heldItemId) {
         ItemGiftReceive receiveRecord = new ItemGiftReceive();
         receiveRecord.setGiftId(giftId);
+        receiveRecord.setItemId(heldItemId);
         receiveRecord.setUserId(userId);
         receiveRecord.setQuantity(quantity);
         receiveRecord.setReceiveTime(new Date());

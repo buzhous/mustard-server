@@ -9,7 +9,7 @@
 --   注释修正段带 information_schema 存在性判断，可重复执行。
 -- =====================================================================
 -- 语义口径（统一注释，务必与代码注释保持一致）：
---   localId = 物品初始Id：物品创建时生成，非唯一约束
+--   localId = 物品本地Id：物品创建时生成，非唯一约束
 --   （同 localId 可对应多个实例，副本/流转场景共享）；
 --   全局唯一定位以服务端 itemId 为准。
 --   原列注释『物品全局唯一标识』为误解口径，本脚本一并修正。
@@ -43,9 +43,9 @@ ALTER TABLE `tbl_item_lineage`       RENAME COLUMN `ori_id` TO `local_id`;
 -- 2.1 父物品列改名（拆分派生 spawn 场景）
 ALTER TABLE `tbl_item_lineage` RENAME COLUMN `parent_ori` TO `parent_local_id`;
 
--- 2.2 列注释修正：ori_id 误解口径（全局唯一标识）→ 物品初始Id；idempotency_key 拼写同步
+-- 2.2 列注释修正：ori_id 误解口径（全局唯一标识）→ 物品本地Id；idempotency_key 拼写同步
 ALTER TABLE `tbl_item_lineage`
-    MODIFY COLUMN `local_id` VARCHAR(64) NOT NULL COMMENT '物品初始Id（localId，非唯一）';
+    MODIFY COLUMN `local_id` VARCHAR(64) NOT NULL COMMENT '物品本地Id（localId，非唯一）';
 ALTER TABLE `tbl_item_lineage`
     MODIFY COLUMN `parent_local_id` VARCHAR(64) DEFAULT NULL COMMENT '拆分派生时的父物品localId(spawn事件)';
 ALTER TABLE `tbl_item_lineage`
@@ -96,7 +96,7 @@ BEGIN
               AND COLUMN_NAME = 'local_id';
             SET v_ddl = CONCAT('ALTER TABLE `', v_table,
                                '` MODIFY COLUMN `local_id` ', v_col_type, v_nullable,
-                               ' COMMENT ''物品初始Id（localId，非唯一）''');
+                               ' COMMENT ''物品本地Id（localId，非唯一）''');
             SET @ddl_sql = v_ddl;
             PREPARE stmt FROM @ddl_sql;
             EXECUTE stmt;

@@ -34,7 +34,7 @@ public class ItemLineage implements Serializable {
     @Schema(description = "id")
     private Long id;
 
-    @Schema(description = "物品初始Id（localId，非唯一；全局唯一定位以服务端 itemId 为准）")
+    @Schema(description = "物品本地Id（localId，非唯一；全局唯一定位以服务端 itemId 为准）")
     private String localId;
 
     @Schema(description = "物品行Id(tbl_item_info.id,事件关联辅助列,不入哈希)")

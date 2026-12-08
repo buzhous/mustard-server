@@ -29,7 +29,7 @@ public interface IItemSyncService extends IService<ItemSync> {
     /**
      * 根据localId查询物品同步记录
      *
-     * @param localId 物品初始Id（localId，非唯一）
+     * @param localId 物品本地Id（localId，非唯一）
      * @param queueId 队列ID
      * @return 物品同步记录
      */
@@ -38,7 +38,7 @@ public interface IItemSyncService extends IService<ItemSync> {
     /**
      * 根据localId+userId查询物品同步记录
      *
-     * @param localId 物品初始Id（localId，非唯一）
+     * @param localId 物品本地Id（localId，非唯一）
      * @param userId 用户ID
      * @return 物品同步记录
      */
@@ -93,7 +93,7 @@ public interface IItemSyncService extends IService<ItemSync> {
      * 常规编辑/销毁/删除定位请用 getItemSyncByItemIdAndUserId）
      *
      * @param itemId 物品ID
-     * @param localId 物品初始Id（localId，非唯一）
+     * @param localId 物品本地Id（localId，非唯一）
      * @param userId 用户ID
      * @return 物品同步记录
      */

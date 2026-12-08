@@ -17,6 +17,8 @@ public enum MipEventType {
     GIFT_OUT("gift_out", "赠送发出"),
     /** 赠送领取 */
     GIFT_IN("gift_in", "赠送领取"),
+    /** 已领取撤回（custody 从接收方回赠出方） */
+    GIFT_REVOKE("gift_revoke", "已领撤回"),
     /** 丢入殷墟 */
     RUINS_DROP("ruins_drop", "丢入殷墟"),
     /** 殷墟拾取 */

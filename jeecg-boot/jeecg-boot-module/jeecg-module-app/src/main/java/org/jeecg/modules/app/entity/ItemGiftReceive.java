@@ -34,6 +34,9 @@ public class ItemGiftReceive implements Serializable {
     @Schema(description = "赠送记录ID")
     private String giftId;
 
+    @Schema(description = "本批领取落入的接收方实例itemId")
+    private String itemId;
+
     @Schema(description = "领取者用户ID")
     private String userId;
 

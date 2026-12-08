@@ -39,7 +39,7 @@ public class ItemSync implements Serializable {
     @Schema(description = "修改时间")
     private Date updateTime;
 
-    @Schema(description = "物品初始Id")
+    @Schema(description = "物品本地Id")
     private String localId;
 
     @Schema(description = "物品Id")

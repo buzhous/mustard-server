@@ -55,6 +55,18 @@ public interface IItemGiftService extends IService<ItemGift> {
     boolean cancelGift(String giftId, String userId);
 
     /**
+     * 已领撤回：撤回赠送单全部已领取数量（新口径 2026-12-08）。
+     * 接收方实例逐批扣减（0 → 销毁态），赠出方优先合并回原实例，
+     * 原实例已不在（丢弃/彻底删除）则按新增处理（复制原档案新建独立实例）；
+     * 普通接收（含转赠回流）一律不合并（物品赠出后可能被修改）。
+     *
+     * @param giftId 赠送记录ID
+     * @param userId 操作人用户ID（须为赠出方本人）
+     * @return revokeTotal 撤回总量 / mergedItemId 赠出方合并或新增目标实例
+     */
+    Map<String, Object> revokeReceived(String giftId, String userId);
+
+    /**
      * 查询用户赠送记录列表
      *
      * @param page   分页参数

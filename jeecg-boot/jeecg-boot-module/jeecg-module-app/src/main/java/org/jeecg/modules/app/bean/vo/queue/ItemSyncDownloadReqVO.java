@@ -18,8 +18,7 @@ public class ItemSyncDownloadReqVO implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
-    @Schema(description = "物品初始Id（localId，非唯一）")
-    @JsonAlias("oriId") // 兼容旧客户端仍传 'oriId' 键
+    @Schema(description = "物品本地Id（localId，非唯一）")
     private String localId;
 
     @Schema(description = "物品Id")
