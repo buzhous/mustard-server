@@ -391,14 +391,20 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             syncInfoQuantity(heldItemId, userItemSync.getQuantity());
         }
 
-        itemGift.setReceivedQuantity(itemGift.getReceivedQuantity() + receiveQuantity);
-        if (itemGift.getReceivedQuantity() >= itemGift.getTotalQuantity()) {
-            itemGift.setStatus(GiftStatusEnum.FULL_RECEIVED.getCode());
-        } else {
-            itemGift.setStatus(GiftStatusEnum.PARTIAL_RECEIVED.getCode());
+        // 原子领取 CAS：仅待领取/部分领取可入账，数量与状态在 SQL 内原子推进（防并发超领）；
+        // 撤回已翻转状态（停止领取）时此处 0 行 → 领取被拒
+        boolean claimed = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+                .eq(ItemGift::getId, itemGift.getId())
+                .in(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode(),
+                        GiftStatusEnum.PARTIAL_RECEIVED.getCode())
+                .setSql("received_quantity = received_quantity + " + receiveQuantity
+                        + ", status = IF(received_quantity + " + receiveQuantity
+                        + " >= total_quantity, " + GiftStatusEnum.FULL_RECEIVED.getCode()
+                        + ", " + GiftStatusEnum.PARTIAL_RECEIVED.getCode() + ")")
+                .set(ItemGift::getUpdateTime, new Date()));
+        if (!claimed) {
+            throw new AppException(ExceptionEnum.GIFT_CANCELLED);
         }
-        itemGift.setUpdateTime(new Date());
-        this.updateById(itemGift);
 
         // MIP 流转账本：赠送领取（custody 交接；幂等键=赠送单+领取人+第N次领取）
         int receiveSeq = countUserReceivedGift(itemGift.getId(), userId) + 1;
@@ -474,21 +480,24 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
         }
 
-        // 并发防护：仅待领取/待确认可撤回（条件更新抢占处理权，失败即状态已被其他事务变更）
-        boolean locked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
+        // 停止领取（原子 CAS）：待领取/部分领取/待确认 → 已撤回。状态先翻转，
+        // 领取接口按状态条件更新入账，翻转后任何并发领取均 0 行失败，
+        // 保证撤回退库存与领取互斥（防止撤回与领取并发问题）
+        boolean stopped = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
                 .eq(ItemGift::getId, giftId)
-                .in(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode(), GiftStatusEnum.PENDING_CONFIRM.getCode())
+                .in(ItemGift::getStatus, GiftStatusEnum.PENDING.getCode(),
+                        GiftStatusEnum.PARTIAL_RECEIVED.getCode(),
+                        GiftStatusEnum.PENDING_CONFIRM.getCode())
+                .set(ItemGift::getStatus, GiftStatusEnum.CANCELLED.getCode())
+                .set(ItemGift::getCancelTime, new Date())
                 .set(ItemGift::getUpdateTime, new Date()));
-        if (!locked) {
+        if (!stopped) {
             throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
         }
 
-        returnRemainingStock(itemGift);
-
-        itemGift.setStatus(GiftStatusEnum.CANCELLED.getCode());
-        itemGift.setCancelTime(new Date());
-        itemGift.setUpdateTime(new Date());
-        this.updateById(itemGift);
+        // 重读最新领取量（停止领取前已提交的领取需计入），退回剩余未领取库存
+        ItemGift latest = this.getById(giftId);
+        returnRemainingStock(latest);
 
         return true;
     }
@@ -505,16 +514,17 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         }
         // 惰性过期翻转（未领取部分先按既有口径处理：过期部分已退库存）
         expireIfNeeded(itemGift);
-        // 仅已产生领取的赠送单可撤回已领数量（未领取撤回走 cancelGift）
-        if (GiftStatusEnum.FULL_RECEIVED.getCode() != itemGift.getStatus()
-                && GiftStatusEnum.PARTIAL_RECEIVED.getCode() != itemGift.getStatus()) {
+        // 口径：仅已领完(2)走本接口全额追回；部分领取(1)的撤回统一走 cancelGift
+        //（撤回剩余未领取部分、已领保留，先翻转状态停止领取防并发）
+        if (GiftStatusEnum.FULL_RECEIVED.getCode() != itemGift.getStatus()) {
             throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
         }
-        // 并发防护：条件更新抢占处理权（防与领取/响应竞态）
+        // 并发防护：条件更新翻转终态抢占处理权（防与领取/响应/二次撤回竞态）
         boolean locked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
                 .eq(ItemGift::getId, giftId)
-                .in(ItemGift::getStatus, GiftStatusEnum.FULL_RECEIVED.getCode(),
-                        GiftStatusEnum.PARTIAL_RECEIVED.getCode())
+                .eq(ItemGift::getStatus, GiftStatusEnum.FULL_RECEIVED.getCode())
+                .set(ItemGift::getStatus, GiftStatusEnum.CANCELLED.getCode())
+                .set(ItemGift::getCancelTime, new Date())
                 .set(ItemGift::getUpdateTime, new Date()));
         if (!locked) {
             throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
@@ -705,14 +715,15 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         // 惰性过期翻转（72h 未响应 → EXPIRED + 退库存）
         expireIfNeeded(itemGift);
 
-        // 并发防护：条件更新抢占处理权（接收 vs 撤回 vs 过期 竞态）
+        // 并发防护：条件更新抢占处理权（接收 vs 撤回 vs 过期 vs 拒绝 竞态）
         // accept：状态 5→0（确认通过转为待领取），随后 receiveGift 全额入账推进到 2；
+        // reject：状态 5→6（终态翻转即停止领取/撤回/过期路径，保证退库存单边执行）；
         // 条件更新失败即状态已被其他事务变更
         boolean locked = this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ItemGift>()
                 .eq(ItemGift::getId, giftId)
                 .eq(ItemGift::getStatus, GiftStatusEnum.PENDING_CONFIRM.getCode())
                 .set(ItemGift::getStatus, "accept".equals(action)
-                        ? GiftStatusEnum.PENDING.getCode() : GiftStatusEnum.PENDING_CONFIRM.getCode())
+                        ? GiftStatusEnum.PENDING.getCode() : GiftStatusEnum.REJECTED.getCode())
                 .set(ItemGift::getUpdateTime, new Date()));
         if (!locked) {
             throw new AppException(ExceptionEnum.GIFT_NOT_PENDING_CONFIRM);
@@ -727,9 +738,6 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         if ("reject".equals(action)) {
             // 拒绝：退回库存解锁 + 终态 REJECTED（不补账，与 cancelGift 口径一致 P5）
             returnRemainingStock(itemGift);
-            itemGift.setStatus(GiftStatusEnum.REJECTED.getCode());
-            itemGift.setUpdateTime(new Date());
-            this.updateById(itemGift);
             Map<String, Object> data = new HashMap<>();
             data.put("giftId", giftId);
             data.put("status", GiftStatusEnum.REJECTED.getCode());
