@@ -83,6 +83,10 @@ public class AppOpenService {
     @Autowired
     private IItemSyncService itemSyncService;
 
+    /** 同步 v2 state 镜像写入（M1-15） */
+    @Autowired
+    private org.jeecg.modules.app.sync.core.service.SyncStateWriter stateWriter;
+
     @Autowired
     private LineageService lineageService;
 
@@ -371,6 +375,11 @@ public class AppOpenService {
                 syncPatch.setSyncStatus(SyncStatusEnum.SUCCESS.getCode());
                 syncPatch.setUpdateTime(now);
                 itemSyncService.updateById(syncPatch);
+                // 同步 v2 镜像（M1-15）：AI 编辑 → state 存活行（重读合并后完整行）
+                ItemSync merged = itemSyncService.getById(exist.getId());
+                if (merged != null) {
+                    mirrorStateQuietly(merged.getItemId(), userId, merged);
+                }
             } else {
                 ItemSync itemSync = new ItemSync();
                 itemSync.setLocalId(localId);
@@ -389,9 +398,21 @@ public class AppOpenService {
                 itemSync.setCreateTime(now);
                 itemSync.setUpdateTime(now);
                 itemSyncService.save(itemSync);
+                // 同步 v2 镜像（M1-15）：AI 建档 → state 存活行
+                mirrorStateQuietly(itemId, userId, itemSync);
             }
         } catch (Exception e) {
             log.warn("[open] 同步队列表回写失败 itemId={}", itemId, e);
+        }
+    }
+
+    /** 同步 v2 state 镜像（M1-15）：失败不影响主链路（口径同 v1 回写的 try-catch 包裹） */
+    private void mirrorStateQuietly(String itemId, String userId, ItemSync row) {
+        try {
+            stateWriter.putFromV1(itemId, userId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(row));
+        } catch (Exception e) {
+            log.warn("[open] 同步 v2 state 镜像失败 itemId={}", itemId, e);
         }
     }
 

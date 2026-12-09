@@ -35,6 +35,8 @@ public enum MipEventType {
     DESTROY("destroy", "彻底删除"),
     /** 进入回收站 */
     RECYCLE("recycle", "进入回收站"),
+    /** 编辑复活（同步 v2：回收站墓碑期间他端晚编辑 put 胜出，物品整件复活） */
+    REVIVE("revive", "编辑复活"),
     /** 外部锚点（存量起始 / 档案导入，operator=system） */
     IMPORT("import", "导入锚点");
 

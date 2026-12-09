@@ -64,6 +64,10 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
     @Autowired
     private org.jeecg.modules.app.service.ItemSearchIndexService searchIndexService;
 
+    /** 同步 v2 state 镜像写入（M1-15：v1 回收站写路径尾部追加） */
+    @Autowired
+    private org.jeecg.modules.app.sync.core.service.SyncStateWriter syncStateWriter;
+
     @Override
     public boolean dropToRecycle(ItemSync itemSync) {
         ItemRecycle recycle = BeanUtil.copyProperties(itemSync, ItemRecycle.class);
@@ -149,6 +153,15 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         restored.setStatus(STATUS_RESTORED);
         restored.setUpdateTime(DateUtil.date());
         boolean restoredOk = this.updateById(restored);
+        // 同步 v2 镜像（M1-15）：恢复 → state 存活行（编辑复活语义）
+        if (exist != null) {
+            syncStateWriter.putFromV1(exist.getItemId(), userId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(exist));
+        } else {
+            // v1 行缺失（异常窗口）：以回收站快照重建 state 存活行
+            syncStateWriter.putFromV1(recycle.getItemId(), userId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(recycle));
+        }
         // 检索索引快照恢复重建（同步行已复原）
         searchIndexService.rebuild(recycle.getItemId());
         return restoredOk;
@@ -197,6 +210,8 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
         // needDeleteList 持续广播彻底删除事件，90 天 GC 后物理出库
         itemSyncMapper.markPurgedIfDestroyed(recycle.getLocalId(), userId,
                 recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
+        // 同步 v2 镜像（M1-15）：彻底删除 → state 销毁终态
+        syncStateWriter.destroyed(recycle.getItemId(), userId);
         // MIP 流转账本：彻底删除（账本终止事件；幂等键=回收站记录）
         appendPurgeLineage(recycle, LineageService.OPERATOR_USER);
         // 检索索引同步删除（DESTROYED 同步行已内容清除）
@@ -216,6 +231,8 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
             // 软墓碑：清除内容保留广播载体（同 purgeRecycle）
             itemSyncMapper.markPurgedIfDestroyed(recycle.getLocalId(), userId,
                     recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
+            // 同步 v2 镜像（M1-15）：彻底删除 → state 销毁终态
+            syncStateWriter.destroyed(recycle.getItemId(), userId);
             // MIP 流转账本：用户主动清空同样为 destroy 终止事件（operator=user）
             appendPurgeLineage(recycle, LineageService.OPERATOR_USER);
             // 检索索引同步删除
@@ -238,6 +255,8 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
             // 软墓碑：恢复窗口已过（30 天），清除内容保留广播载体（同 purgeRecycle）
             itemSyncMapper.markPurgedIfDestroyed(recycle.getLocalId(), recycle.getUserId(),
                     recycle.getItemId(), SyncStatusEnum.DESTROYED.getCode());
+            // 同步 v2 镜像（M1-15）：超期清除 → state 销毁终态
+            syncStateWriter.destroyed(recycle.getItemId(), recycle.getUserId());
             // MIP 流转账本：超期自动清除同样为 destroy 终止事件（operator=system）
             appendPurgeLineage(recycle, LineageService.OPERATOR_SYSTEM);
             // 检索索引同步删除

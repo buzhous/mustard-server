@@ -84,6 +84,10 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Autowired
     private org.jeecg.modules.app.service.IItemGiftService itemGiftService;
 
+    /** 同步 v2 state 镜像写入（M1-15：v1 写路径尾部追加，混跑期 v2 客户端可见性依赖） */
+    @Autowired
+    private org.jeecg.modules.app.sync.core.service.SyncStateWriter syncStateWriter;
+
     /** 物品是否存在在途/待确认转入/移库单/托管中赠送（锁定判定） */
     private boolean isItemLocked(String itemId) {
         if (ObjectUtil.isEmpty(itemId)) {
@@ -357,6 +361,9 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             syncReqVO.setVersion(newVersion);
             // 意图缓存写失效（P4）：App 上传成功即失效该 uid 全部查询缓存
             queryCacheService.evictUid(itemSyncExist.getUserId());
+            // 同步 v2 镜像（M1-15）：v1 add/edit 成功 → state 存活行直写
+            syncStateWriter.putFromV1(itemSyncExist.getItemId(), itemSyncExist.getUserId(),
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(itemSync));
         }
 
         return result;
@@ -444,6 +451,12 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         // MIP 流转账本：进入回收站（recycle）/ 丢入殷墟（ruins_drop），幂等键含同步记录与版本
         appendDestroyLineage(itemSyncExist, newVersion, null,
                 toRecycle ? MipEventType.RECYCLE : MipEventType.RUINS_DROP);
+        // 同步 v2 镜像（M1-15）：全量删除 → state 墓碑；殷墟丢弃 → state 销毁终态
+        if (toRecycle) {
+            syncStateWriter.tombstone(itemSyncExist.getItemId(), itemSyncExist.getUserId());
+        } else {
+            syncStateWriter.destroyed(itemSyncExist.getItemId(), itemSyncExist.getUserId());
+        }
         // 物品档案删除：sync 墓碑只负责多端广播，info 档案行随删除一并出库
         // （回收站数据独立存 recycle 表不依赖 info；恢复由 save 链路重建 info）
         itemInfoService.removeById(itemSyncExist.getItemId());
@@ -469,6 +482,10 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
         itemSyncUpdate.setVersion(ObjectUtil.defaultIfNull(version,
                 ObjectUtil.defaultIfNull(itemSyncExist.getVersion(), 1) + 1));
         this.updateById(itemSyncUpdate);
+
+        // 同步 v2 镜像（M1-15）：部分销毁数量同步到 state payload
+        syncStateWriter.quantityFromV1(itemSyncExist.getItemId(), itemSyncExist.getUserId(),
+                inventoryQuantity - destroyQuantity);
 
         // 同步物品档案数量（D-3 修复）：App 详情/列表读 info 表，部分销毁扣减需同步 info.quantity
         ItemInfo destroyPartInfo = itemInfoService.getById(itemSyncExist.getItemId());
@@ -787,6 +804,9 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
             itemSync.setStationId(itemInfo.getStationId());
             itemSync.setStationType(itemInfo.getStationType());
         }
+        // 同步 v2 镜像（M1-15）：殷墟拾取建行 → state 存活行直写（v2 客户端增量拉取可见）
+        syncStateWriter.putFromV1(newItemId, syncVO.getUserId(),
+                org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(itemSync));
         return itemSync;
     }
 

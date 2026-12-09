@@ -73,6 +73,10 @@ public class ItemFlowService {
     @Autowired
     private IItemSyncService itemSyncService;
 
+    /** 同步 v2 state 镜像写入（M1-15） */
+    @Autowired
+    private org.jeecg.modules.app.sync.core.service.SyncStateWriter syncStateWriter;
+
     @Autowired
     private IAppUserService appUserService;
 
@@ -266,6 +270,12 @@ public class ItemFlowService {
             }
             senderSync.setUpdateTime(new Date());
             itemSyncService.updateById(senderSync);
+            // 同步 v2 镜像（M1-15）：发起方清零置毁 / 部分流转数量同步
+            if (remain <= 0) {
+                syncStateWriter.destroyed(itemId, fromUid);
+            } else {
+                syncStateWriter.quantityFromV1(itemId, fromUid, Math.max(remain, 0));
+            }
         }
         // receiverSync 在 senderSync 更新之后读取：同一行（重新持有）场景读到清零快照，累加即得正确数量
         ItemSync receiverSync = itemSyncService.getItemSyncByLocalIdAndUserId(item.getLocalId(), toUserId);
@@ -298,6 +308,13 @@ public class ItemFlowService {
             receiverSync.setInventoryId(receiverInv.getId());
             receiverSync.setUpdateTime(new Date());
             itemSyncService.updateById(receiverSync);
+        }
+        // 同步 v2 镜像（M1-15）：接收方副本/复位 → state 存活行（uid=接收方）
+        ItemSync receiverMirror = receiverSync != null ? receiverSync
+                : itemSyncService.getItemSyncByItemIdAndUserId(itemId, toUserId);
+        if (receiverMirror != null) {
+            syncStateWriter.putFromV1(itemId, toUserId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(receiverMirror));
         }
         // 5) 账本事件对（flow_out 发起方放行 → flow_in 接收方领取，同一哈希链）
         lineageService.append(new ItemLineage()

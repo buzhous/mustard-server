@@ -112,6 +112,10 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     @Autowired
     private IUserStorageService userStorageService;
 
+    /** 同步 v2 state 镜像写入（M1-15：赠送写路径尾部追加） */
+    @Autowired
+    private org.jeecg.modules.app.sync.core.service.SyncStateWriter syncStateWriter;
+
     /** 虚拟仓：无真实仓时领取落仓兜底（不存在自动初始化） */
     @Autowired
     private IUserVirtualStationService userVirtualStationService;
@@ -223,6 +227,12 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 itemSync.setStatus(SyncStatusEnum.DESTROYED.getCode());
             }
             itemSyncService.updateById(itemSync);
+            // 同步 v2 镜像（M1-15）：赠出清零置毁 / 部分赠送数量同步
+            if (inventory.getQuantity() <= 0) {
+                syncStateWriter.destroyed(reqVO.getItemId(), userId);
+            } else {
+                syncStateWriter.quantityFromV1(reqVO.getItemId(), userId, inventory.getQuantity());
+            }
         }
 
         // MIP 流转账本：赠送发出（custody 挪出到托管；幂等键=赠送单）
@@ -391,6 +401,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             newItemSync.setCreateTime(new Date());
             newItemSync.setUpdateTime(new Date());
             itemSyncService.save(newItemSync);
+            // 同步 v2 镜像（M1-15）：领取新建 → state 存活行（uid=领取方）
+            syncStateWriter.putFromV1(heldItemId, userId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(newItemSync));
         } else {
             // 同单多批领取：合并到首批实例，数量累加；销毁行（全量赠出后）随回流转恢复有效
             heldItemId = userItemSync.getItemId();
@@ -422,6 +435,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
 
             // 同步接收方物品档案数量（D-3）：合并领取累加时 info 需与 inventory/sync 一致
             syncInfoQuantity(heldItemId, userItemSync.getQuantity());
+            // 同步 v2 镜像（M1-15）：合并领取（含销毁行复活）→ state 存活行
+            syncStateWriter.putFromV1(heldItemId, userId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(userItemSync));
         }
 
         // 原子领取 CAS：仅待领取/部分领取可入账，数量与状态在 SQL 内原子推进（防并发超领）；
@@ -682,6 +698,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
                 itemUserInventoryService.updateItemById(senderInv);
             }
             syncInfoQuantity(senderSync.getItemId(), newQty);
+            // 同步 v2 镜像（M1-15）：撤回合并回赠出方（含销毁行复活）→ state 存活行
+            syncStateWriter.putFromV1(senderSync.getItemId(), senderUserId,
+                    org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(senderSync));
             return senderSync.getItemId();
         }
         // ③ 原实例不在：按新增处理（复制原档案新建实例）
@@ -733,6 +752,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         newSync.setCreateTime(new Date());
         newSync.setUpdateTime(new Date());
         itemSyncService.save(newSync);
+        // 同步 v2 镜像（M1-15）：撤回新增实例 → state 存活行
+        syncStateWriter.putFromV1(heldItemId, senderUserId,
+                org.jeecg.modules.app.sync.core.service.SyncStateWriter.toJsonPayload(newSync));
         return heldItemId;
     }
 
