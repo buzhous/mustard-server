@@ -15,8 +15,7 @@
 --   原列注释『物品全局唯一标识』为误解口径，本脚本一并修正。
 -- 兼容策略（改名后的读取兼容，均已在服务端代码实现）：
 --   1) 服务端请求向 VO（ItemSyncReqVO/MakeSyncIdReqVO/TransferInReqVO/
---      ItemInfoCreateVO/ItemSyncDownloadReqVO）已加 @JsonAlias("oriId")，
---      兼容旧 App 队列存量 payload_json 中仍带的 'oriId' 键；
+--      ItemInfoCreateVO/ItemSyncDownloadReqVO
 --   2) LineageService 读端兼容改名前账本哈希域（事件体键 ori_id/parent_ori），
 --      verify 对存量行按旧键名重算哈希，新旧链均可校验；
 --   3) App 端二维码物品码（mustard://item?localId/oriId）兼容解析已于 2026-12-08

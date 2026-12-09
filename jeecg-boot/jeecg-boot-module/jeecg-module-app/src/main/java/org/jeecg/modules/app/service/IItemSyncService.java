@@ -129,6 +129,16 @@ public interface IItemSyncService extends IService<ItemSync> {
     long countUserSyncRows(String userId);
 
     /**
+     * 无账本履历数据清扫（账本校对）：把「云端存活（fields 非空、非墓碑）+
+     * 无任何 MIP 账本履历 + 来源不在白名单（admin 官方种子/official/storage）」
+     * 的直插数据（种子/测试残留）逐件移入本人回收站（复用 syncDelete 链路，
+     * 30 天可恢复）。逐件独立事务，单件失败跳过不阻断。
+     *
+     * @return 成功移入回收站的 itemId 列表
+     */
+    java.util.List<String> sweepNoLedger(String userId);
+
+    /**
      * 从销毁物品记录同步物品（写入完整物品信息、库存与同步记录，返回同步后的记录）
      */
     ItemSync syncFromRuins(ItemSyncReqVO syncVO);
