@@ -207,16 +207,6 @@ public class ItemSyncController extends JeecgController<ItemSync, IItemSyncServi
         return Result.OK(digestRspVO);
     }
 
-    @Operation(summary = "无账本履历数据清扫（账本校对：直插数据移入回收站）")
-    @PostMapping("/sweepNoLedger")
-    public Result<List<String>> sweepNoLedger() {
-        AppUser loginUser = AppAuthUtil.getUserInfo();
-        if (ObjectUtil.isEmpty(loginUser)) {
-            return Result.error(ExceptionEnum.USER_INFO_NOT_EXIST.getMsg());
-        }
-        return Result.OK(itemSyncService.sweepNoLedger(loginUser.getId()));
-    }
-
     @Operation(summary = "增量同步下载（基于时间戳）")
     @PostMapping("/download/incremental")
     public Result<ItemSyncDownloadIncrementalRspVO> syncDownloadIncremental(@RequestBody ItemSyncDownloadReqVO syncVO) {

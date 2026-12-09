@@ -89,27 +89,6 @@ public class LineageService {
     }
 
     /**
-     * 批量判定 itemId 是否已有账本履历（账本校对清扫判定用）：
-     * 正常建档链路（App makeSyncId→createItemInfoTmp→mint、MCP、赠送、殷墟、入库）
-     * 均写链首事件；绕过业务链路的直插数据（种子/测试残留）无任何履历。
-     */
-    public java.util.Set<String> ledgeredItemIds(java.util.Collection<String> itemIds) {
-        if (itemIds == null || itemIds.isEmpty()) {
-            return java.util.Set.of();
-        }
-        java.util.List<ItemLineage> rows = lineageMapper.selectList(new LambdaQueryWrapper<ItemLineage>()
-                .in(ItemLineage::getItemId, itemIds)
-                .select(ItemLineage::getItemId));
-        java.util.Set<String> result = new java.util.HashSet<>();
-        for (ItemLineage row : rows) {
-            if (row.getItemId() != null && !row.getItemId().isBlank()) {
-                result.add(row.getItemId());
-            }
-        }
-        return result;
-    }
-
-    /**
      * 按 localId 拉取完整事件链（读端复算验证用，按发生顺序）
      */
     public java.util.List<ItemLineage> chain(String localId) {

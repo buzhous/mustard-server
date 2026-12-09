@@ -29,7 +29,6 @@ import org.jeecg.modules.app.mip.MipEventType;
 import org.jeecg.modules.app.mip.MipWriteSupport;
 import org.jeecg.modules.app.service.*;
 import org.jeecg.modules.app.utils.FieldElementUtil;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -41,14 +40,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-@Slf4j
 @Service
 public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> implements IItemSyncService {
-
-    /** 自代理引用：清扫路径经接口代理调用 syncDelete，确保事务与分布式锁生效（this 直调会绕过代理） */
-    @Lazy
-    @Autowired
-    private IItemSyncService selfProxy;
 
     @Lazy
     @Autowired
@@ -605,65 +598,6 @@ public class ItemSyncServiceImpl extends ServiceImpl<ItemSyncMapper, ItemSync> i
     @Override
     public long countUserSyncRows(String userId) {
         return this.count(new LambdaQueryWrapper<ItemSync>().eq(ItemSync::getUserId, userId));
-    }
-
-    /**
-     * 无账本履历数据清扫（账本校对）：判定口径（产品确认）——
-     * 1) 云端存活：digest 口径（fields 非空、非墓碑）；
-     * 2) 无 MIP 账本履历：正常建档链路（App makeSyncId→createItemInfoTmp→mint、
-     *    MCP、赠送、殷墟、入库）均写链首事件，绕过业务链路的直插数据无履历；
-     * 3) 来源白名单外：admin 官方种子 / official / storage 官方上架与入库物品不回收
-     *    （官方种子为 SQL 直插、天然无履历，必须按来源排除）。
-     * 逐件走 syncDelete 独立事务+分布式锁（30 天可恢复回收站），失败跳过下次对账重试。
-     */
-    @Override
-    public List<String> sweepNoLedger(String userId) {
-        List<ItemSync> candidates = this.list(new LambdaQueryWrapper<ItemSync>()
-                .eq(ItemSync::getUserId, userId)
-                .ne(ItemSync::getStatus, SyncStatusEnum.DESTROYED.getCode())
-                .isNotNull(ItemSync::getFields)
-                .ne(ItemSync::getFields, ""));
-        if (candidates.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<String> itemIds = candidates.stream()
-                .map(ItemSync::getItemId)
-                .filter(ObjectUtil::isNotEmpty)
-                .collect(Collectors.toList());
-        if (itemIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-        // 来源白名单过滤：info 档案缺失的行保守跳过（宁可漏清扫，不误回收）
-        java.util.Set<String> whitelist = java.util.Set.of("admin", "official", "storage");
-        java.util.Set<String> sweepable = new java.util.HashSet<>();
-        for (ItemInfo info : itemInfoService.listByIds(itemIds)) {
-            if (info.getSource() != null && !whitelist.contains(info.getSource())) {
-                sweepable.add(String.valueOf(info.getId()));
-            }
-        }
-        sweepable.removeAll(lineageService.ledgeredItemIds(sweepable));
-        if (sweepable.isEmpty()) {
-            return new ArrayList<>();
-        }
-        // 逐件移入回收站：经接口代理调用保证事务/分布式锁生效（this 直调绕过代理）；
-        // 单件失败（在途锁定/并发修改等）跳过不阻断整批
-        List<String> swept = new ArrayList<>();
-        for (String itemId : sweepable) {
-            try {
-                ItemSyncReqVO syncVO = new ItemSyncReqVO();
-                syncVO.setItemId(itemId);
-                syncVO.setUserId(userId);
-                if (selfProxy.syncDelete(syncVO)) {
-                    swept.add(itemId);
-                }
-            } catch (Exception e) {
-                log.warn("sweepNoLedger 单件回收失败 itemId={} err={}", itemId, e.getMessage());
-            }
-        }
-        if (!swept.isEmpty()) {
-            queryCacheService.evictUid(userId);
-        }
-        return swept;
     }
 
     /**
