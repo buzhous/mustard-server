@@ -70,6 +70,10 @@ public class ItemGiftController {
         if (ObjectUtil.isEmpty(loginUser)) {
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
+        // 诊断日志：核对「操作失败，物品不存在」时 App 实际传入的 itemId 归属（临时排查，定位后移除）
+        log.info("[gift-create] uid={} itemId={} receiver={} giftType={} quantity={}",
+                loginUser.getId(), reqVO.getItemId(), reqVO.getReceiverUserId(),
+                reqVO.getGiftType(), reqVO.getQuantity());
         ItemGiftRspVO result = itemGiftService.createGift(reqVO, loginUser.getId());
         return Result.OK(result);
     }

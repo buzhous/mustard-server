@@ -11,6 +11,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import lombok.extern.slf4j.Slf4j;
 import org.jeecg.modules.app.bean.enums.ExceptionEnum;
 import org.jeecg.modules.app.bean.enums.GiftStatusEnum;
 import org.jeecg.modules.app.bean.enums.GiftTypeEnum;
@@ -57,6 +58,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> implements IItemGiftService {
 
@@ -163,6 +165,8 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         }
         ItemUserInventory inventory = itemUserInventoryService.queryUserItem(userId, reqVO.getItemId());
         if (ObjectUtil.isEmpty(inventory)) {
+            // 诊断日志：记录校验失败的 userId+itemId 组合，核对 itemId 是否传错归属（临时排查，定位后移除）
+            log.warn("[gift-create] 库存校验失败（物品不存在）：uid={} itemId={}", userId, reqVO.getItemId());
             throw new AppException(ExceptionEnum.ITEM_NOT_EXIST);
         }
 
@@ -981,6 +985,8 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         }
         Map<String, Object> data = new HashMap<>();
         data.put("userId", receiver.getId());
+        // 用户名（账号名）：App 端用户信息页以 @用户名 展示，空值端上回退 userId
+        data.put("username", receiver.getUsername());
         data.put("nickname", getDisplayNickname(receiver));
         data.put("avatar", receiver.getAvatar());
         data.put("intro", receiver.getIntro());
