@@ -85,6 +85,11 @@ public class SyncOpApplier {
                 && !SyncOpDto.TYPE_DESTROY.equals(type)) {
             result = OpApplyResult.REJECTED;
             reason = "invalid-type";
+        } else if (isAllZeroItemId(op.getItemId())) {
+            // 全零/空 itemId（历史占位数据）：不作为物品全局主键，op 一律拒绝
+            // （防 put 复活脏行；App 端配套迁移已将本地全零 remote_id 置回 ''）
+            result = OpApplyResult.REJECTED;
+            reason = "invalid-item-id";
         } else if (SyncOpDto.TYPE_PUT.equals(type) && (op.getSnapshot() == null || op.getSnapshot().isEmpty())) {
             result = OpApplyResult.REJECTED;
             reason = "missing-snapshot";
@@ -130,8 +135,16 @@ public class SyncOpApplier {
         return OpApplyResult.of(op.getOpId(), result, toHlcDto(currentHlc(state)), reason);
     }
 
-    private String dispatch(SyncOpDto op, String uid, ItemState state, Hlc opHlc, Date now) {
-        String type = op.getType();
+    /** 全零/空 itemId（历史占位数据）：不作为物品全局主键，op 一律拒绝 */
+    private boolean isAllZeroItemId(String itemId) {
+        if (itemId == null) {
+            return true;
+        }
+        String trimmed = itemId.trim();
+        return trimmed.isEmpty() || trimmed.replace("0", "").isEmpty();
+    }
+
+    private String dispatch(SyncOpDto op, String uid, ItemState state, Hlc opHlc, Date now) {        String type = op.getType();
         if (state == null) {
             if (SyncOpDto.TYPE_PUT.equals(type)) {
                 return applyPut(op, uid, null, opHlc, now);
