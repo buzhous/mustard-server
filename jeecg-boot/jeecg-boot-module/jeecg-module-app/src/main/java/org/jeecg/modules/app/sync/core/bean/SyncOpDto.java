@@ -1,12 +1,12 @@
 package org.jeecg.modules.app.sync.core.bean;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 import java.io.Serial;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.Map;
 
 /**
  * 同步 v2 上传 op（POST /app/sync/v2/ops 请求元素）
@@ -49,8 +49,12 @@ public class SyncOpDto implements Serializable {
     private BigDecimal latitude;
     private BigDecimal longitude;
 
-    /** 整物品快照（put 必带，对协议层不透明） */
-    private JsonNode snapshot;
+    /**
+     * 整物品快照（put 必带，对协议层不透明）。
+     * Map 形态：Spring Boot 4 升级到 Jackson 3 后，Jackson 2 的 JsonNode 无法被
+     * 消息转换器反序列化（Type definition error 500），Map 在 Jackson 2/3 下均稳定
+     */
+    private Map<String, Object> snapshot;
 
     /** uid 由服务端登录态回填，客户端不可传 */
     private String uid;

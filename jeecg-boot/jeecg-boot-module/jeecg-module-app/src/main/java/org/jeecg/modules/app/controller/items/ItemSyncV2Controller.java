@@ -27,7 +27,8 @@ import java.util.List;
  *   <li>POST /app/sync/v2/ops：批量 ≤50，逐条独立事务（非整批原子，op 幂等可重放），
  *       逐 op 返回 {opId, result, stateHlc, reason} + 顶层 serverTime</li>
  *   <li>GET /app/sync/v2/changes：state 增量，双游标分页 + tombstones + total + serverTime；
- *       forceFull 全量下发豁免节流；节流命中回带请求原游标（客户端不推进水位）</li>
+ *       forceFull 全量下发（自愈/对账）；不做拉取间隔节流（多端并发安全），仅保留
+ *       每 uid 120 次/分钟防刷限流</li>
  * </ul>
  * 与 v1（/app/queue/itemSync）并存，M3 收尾后下线 v1
  */
@@ -96,18 +97,11 @@ public class ItemSyncV2Controller {
         }
         int effectivePageSize = pageSize == null ? DEFAULT_PAGE_SIZE
                 : Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
-        boolean full = Boolean.TRUE.equals(forceFull);
 
-        // 基础防刷节流（沿用 v1 10s 窗口，forceFull 豁免）：命中时空增量回带请求原游标——
-        // 客户端水位只在「完整拉完一页且 serverTime 有效」时推进，原游标回带保证不漏变更
-        if (!full && !syncRateLimitService.checkPullInterval(loginUser.getId())) {
-            SyncChangesVo empty = new SyncChangesVo()
-                    .setHasMore(false)
-                    .setCursorTime(cursorTime)
-                    .setCursorId(cursorId)
-                    .setServerTime(cursorTime);
-            return Result.OK(empty);
-        }
+        // 防刷限流（每 uid 120 次/分钟，与 ops 共用计数）：v2 不做 10s 拉取间隔节流——
+        // 多端同账号各自 12s 轮询会互相挤占 per-uid 窗口造成增量饿死（v1 护栏遗留，
+        // 规格第一节点名删除；v2 空响应游标原样回带，无 v1 空响应污染基线问题）
+        syncRateLimitService.checkLimit(loginUser.getId());
         return Result.OK(syncChangesQuery.query(loginUser.getId(), cursorTime, cursorId, effectivePageSize));
     }
 }

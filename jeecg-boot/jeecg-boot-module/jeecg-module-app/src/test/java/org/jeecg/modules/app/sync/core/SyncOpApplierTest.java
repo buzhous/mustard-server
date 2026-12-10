@@ -1,6 +1,5 @@
 package org.jeecg.modules.app.sync.core;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jeecg.modules.app.sync.core.bean.OpApplyResult;
 import org.jeecg.modules.app.sync.core.bean.SyncOpDto;
 import org.jeecg.modules.app.sync.core.entity.ItemOpLog;
@@ -65,8 +64,6 @@ public class SyncOpApplierTest {
 
     private SyncOpApplier applier;
 
-    private final ObjectMapper json = new ObjectMapper();
-
     @BeforeEach
     void setUp() throws Exception {
         applier = new SyncOpApplier();
@@ -116,7 +113,7 @@ public class SyncOpApplierTest {
         op.setHlc(hlc);
         op.setType(type);
         if (snapshotJson != null) {
-            op.setSnapshot(json.readTree(snapshotJson));
+            op.setSnapshot(com.alibaba.fastjson2.JSON.parseObject(snapshotJson));
         }
         return op;
     }

@@ -85,10 +85,10 @@ public class SyncOpApplier {
                 && !SyncOpDto.TYPE_DESTROY.equals(type)) {
             result = OpApplyResult.REJECTED;
             reason = "invalid-type";
-        } else if (SyncOpDto.TYPE_PUT.equals(type) && (op.getSnapshot() == null || op.getSnapshot().isNull())) {
+        } else if (SyncOpDto.TYPE_PUT.equals(type) && (op.getSnapshot() == null || op.getSnapshot().isEmpty())) {
             result = OpApplyResult.REJECTED;
             reason = "missing-snapshot";
-        } else if (SyncOpDto.TYPE_PUT.equals(type) && op.getSnapshot().toString().length() > MAX_SNAPSHOT_LENGTH) {
+        } else if (SyncOpDto.TYPE_PUT.equals(type) && JSON.toJSONString(op.getSnapshot()).length() > MAX_SNAPSHOT_LENGTH) {
             result = OpApplyResult.REJECTED;
             reason = "payload-too-large";
         } else if (SyncOpDto.TYPE_DESTROY.equals(type) && op.getQuantity() != null && op.getQuantity() <= 0) {
@@ -155,7 +155,7 @@ public class SyncOpApplier {
      * put：新建 / 编辑 / 回收站复活（编辑复活）。销毁终态拦截已在 dispatch 前置
      */
     private String applyPut(SyncOpDto op, String uid, ItemState state, Hlc opHlc, Date now) {
-        String payload = op.getSnapshot().toString();
+        String payload = JSON.toJSONString(op.getSnapshot());
         if (state == null) {
             // 新建：projector 创建 info/inventory（生成 inventoryId 回填 payload）+ v1 兼容行
             payload = projector.projectPut(op.getItemId(), uid, payload, true);
