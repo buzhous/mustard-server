@@ -192,6 +192,12 @@ public class ItemStateProjectorImpl implements StateProjector {
         if (ObjectUtil.isEmpty(vo.getCategory())) {
             vo.setCategory(snapshot.getCategoryId());
         }
+        // tbl_item_info.category 为 NOT NULL 且无默认值，快照缺分类时落空串兜底
+        // （与存量数据口径一致），否则 INSERT 缺列报
+        // "Field 'category' doesn't have a default value"，导致 v2 新建物品全量失败
+        if (ObjectUtil.isEmpty(vo.getCategory())) {
+            vo.setCategory("");
+        }
         return vo;
     }
 
@@ -210,7 +216,7 @@ public class ItemStateProjectorImpl implements StateProjector {
         row.setSyncStatus(SyncStatusEnum.SUCCESS.getCode());
         row.setLocalId(snapshot.getLocalId());
         row.setInventoryId(inventoryId);
-        row.setCategoryId(snapshot.getCategoryId());
+        row.setCategoryId(ObjectUtil.isEmpty(snapshot.getCategoryId()) ? "" : snapshot.getCategoryId());
         row.setName(snapshot.getName());
         row.setIcon(snapshot.getIcon());
         row.setQuantity(snapshot.getQuantity());

@@ -258,6 +258,12 @@ public class ItemInfoServiceImpl extends ServiceImpl<ItemInfoMapper, ItemInfo> i
         }
         // 解析数据，生成物品（List<FieldElementVO> → JSON 字符串：BeanUtil 对 List→String 会落 toString 破坏 MIP 契约）
         ItemInfo item = FieldElementUtil.convertToJsonFields(createVO, new ItemInfo());
+        // 调用方已指定 itemId 时以其为物品主键（客户端生成雪花 id，全链路 info/inventory/sync/state 一致）。
+        // 缺失该映射会让建档后 getById(itemId) 查不到刚建的档案：库存静默不建、
+        // v1 兼容行 inventory_id（NOT NULL 无默认值）报错，v2 put-new 全量失败（2026-12-10 线上事故）
+        if (ObjectUtil.isEmpty(item.getId()) && ObjectUtil.isNotEmpty(createVO.getItemId())) {
+            item.setId(Long.valueOf(createVO.getItemId()));
+        }
         item.setCreateTime(DateUtil.date());
         item.setUpdateTime(DateUtil.date());
         // MIP 写路径补级：fields 落库前追加 sensitivity（服务端单点计算，幂等）

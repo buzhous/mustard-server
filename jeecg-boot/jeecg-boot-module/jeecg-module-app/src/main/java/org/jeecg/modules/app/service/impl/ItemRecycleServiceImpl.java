@@ -270,8 +270,11 @@ public class ItemRecycleServiceImpl extends ServiceImpl<ItemRecycleMapper, ItemR
      * 彻底删除记账：destroy 为账本终止事件，其后该 local_id 不允许新事件（协议 5.2）
      */
     private void appendPurgeLineage(ItemRecycle recycle, String operator) {
+        // localId 兜底：旧版 App 快照缺 localId 导致部分回收站行 local_id 为 NULL
+        // （2026-12-10 线上事故），以 itemId 作为终止链键，保证历史行可清空
+        String localId = ObjectUtil.defaultIfBlank(recycle.getLocalId(), recycle.getItemId());
         lineageService.append(new org.jeecg.modules.app.entity.ItemLineage()
-                .setLocalId(recycle.getLocalId())
+                .setLocalId(localId)
                 .setItemId(recycle.getItemId())
                 .setEventType(MipEventType.DESTROY.getCode())
                 .setFromUid(LineageService.hashUid(recycle.getUserId()))
