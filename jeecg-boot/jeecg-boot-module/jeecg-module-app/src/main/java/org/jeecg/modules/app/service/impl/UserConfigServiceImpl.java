@@ -37,6 +37,9 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
             config.setIsRefreshTag(1); // 默认需要刷新
             config.setIsSyncOnlineItem(1); // 默认需要刷新
             config.setGiftReceiveEnabled(1); // 默认允许接收赠送
+            config.setPushEnabled(1); // 默认开启推送
+            config.setPushGiftEnabled(1); // 默认开启赠送推送
+            config.setPushSystemEnabled(1); // 默认开启系统推送
             return this.save(config);
         }
         return true;

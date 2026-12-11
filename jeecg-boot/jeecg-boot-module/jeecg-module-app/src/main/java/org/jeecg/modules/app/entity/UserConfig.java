@@ -63,6 +63,15 @@ public class UserConfig implements Serializable {
     @Schema(description = "是否允许接收赠送：1-允许，0-关闭（原 tbl_user.giftReceiveEnabled 迁移）")
     private Integer giftReceiveEnabled;
 
+    @Schema(description = "推送总开关：1-开启，0-关闭（关闭后仅系统通知栏推送静默，消息中心仍正常）")
+    private Integer pushEnabled;
+
+    @Schema(description = "赠送推送开关：1-开启，0-关闭")
+    private Integer pushGiftEnabled;
+
+    @Schema(description = "系统推送开关：1-开启，0-关闭")
+    private Integer pushSystemEnabled;
+
     @TableField(exist = false)
     private String userAccount;
 

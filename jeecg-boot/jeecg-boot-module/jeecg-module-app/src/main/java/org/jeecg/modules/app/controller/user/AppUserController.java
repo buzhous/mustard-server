@@ -20,6 +20,9 @@ import org.jeecg.modules.app.utils.AppAuthUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
+import java.util.Map;
+
 
 @Tag(name = "用户信息")
 @RestController
@@ -115,6 +118,66 @@ public class AppUserController extends JeecgController<AppUser, IAppUserService>
             throw new AppException(ExceptionEnum.DATA_UPDATE_ERROR);
         }
         return Result.OK(true);
+    }
+
+    @Operation(summary = "查询推送设置（未设置默认开启）")
+    @GetMapping(value = "/pushSettings")
+    public Result<Map<String, Integer>> pushSettings() {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        UserConfig config = iUserConfigService.queryConfigByUserId(loginUser.getId());
+        Map<String, Integer> settings = new HashMap<>();
+        settings.put("pushEnabled", defaultValue(config == null ? null : config.getPushEnabled()));
+        settings.put("pushGiftEnabled", defaultValue(config == null ? null : config.getPushGiftEnabled()));
+        settings.put("pushSystemEnabled", defaultValue(config == null ? null : config.getPushSystemEnabled()));
+        return Result.OK(settings);
+    }
+
+    @Operation(summary = "更新推送设置（三项均可选传，非空项才更新：0-关闭，1-开启）")
+    @PostMapping(value = "/updatePushSettings")
+    public Result<Boolean> updatePushSettings(@RequestParam(required = false) Integer pushEnabled,
+                                              @RequestParam(required = false) Integer pushGiftEnabled,
+                                              @RequestParam(required = false) Integer pushSystemEnabled) {
+        AppUser loginUser = AppAuthUtil.getUserInfo();
+        if (ObjectUtil.isEmpty(loginUser)) {
+            throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
+        }
+        // 至少一项传值且取值合法
+        if (!isValidSwitch(pushEnabled) || !isValidSwitch(pushGiftEnabled) || !isValidSwitch(pushSystemEnabled)
+                || (pushEnabled == null && pushGiftEnabled == null && pushSystemEnabled == null)) {
+            throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
+        }
+        UserConfig config = iUserConfigService.queryConfigByUserId(loginUser.getId());
+        if (ObjectUtil.isEmpty(config)) {
+            config = new UserConfig();
+            config.setUserId(loginUser.getId());
+        }
+        if (pushEnabled != null) {
+            config.setPushEnabled(pushEnabled);
+        }
+        if (pushGiftEnabled != null) {
+            config.setPushGiftEnabled(pushGiftEnabled);
+        }
+        if (pushSystemEnabled != null) {
+            config.setPushSystemEnabled(pushSystemEnabled);
+        }
+        boolean isUpdateSuccess = ObjectUtil.isEmpty(config.getId())
+                ? iUserConfigService.createUserConfig(config) : iUserConfigService.updateUserConfig(config);
+        if (!isUpdateSuccess) {
+            throw new AppException(ExceptionEnum.DATA_UPDATE_ERROR);
+        }
+        return Result.OK(true);
+    }
+
+    /** 开关取值校验：null 表示不更新（合法），传值必须为 0/1 */
+    private boolean isValidSwitch(Integer value) {
+        return value == null || value == 0 || value == 1;
+    }
+
+    private Integer defaultValue(Integer value) {
+        return value == null ? 1 : value;
     }
 
     @Operation(summary = "忘记密码")

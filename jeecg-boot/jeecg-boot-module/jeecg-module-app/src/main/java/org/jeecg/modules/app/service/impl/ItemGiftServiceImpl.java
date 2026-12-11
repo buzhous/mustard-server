@@ -34,6 +34,8 @@ import org.jeecg.modules.app.mapper.ItemGiftMapper;
 import org.jeecg.modules.app.mapper.ItemGiftReceiveMapper;
 import org.jeecg.modules.app.mip.LineageService;
 import org.jeecg.modules.app.mip.MipEventType;
+import org.jeecg.modules.app.message.constant.MessageConstants;
+import org.jeecg.modules.app.message.event.AppMessageEvent;
 import org.jeecg.modules.app.service.IAppUserService;
 import org.jeecg.modules.app.service.IItemGiftService;
 import org.jeecg.modules.app.service.IItemInfoService;
@@ -44,6 +46,7 @@ import org.jeecg.modules.app.service.IUserStationBindService;
 import org.jeecg.modules.app.service.IUserStorageService;
 import org.jeecg.modules.app.service.IUserVirtualStationService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -125,6 +128,10 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     /** 虚拟仓：无真实仓时领取落仓兜底（不存在自动初始化） */
     @Autowired
     private IUserVirtualStationService userVirtualStationService;
+
+    /** 消息事件发布：业务节点只发布事件，落库+推送由 AppMessageEventListener 在事务提交后异步处理 */
+    @Autowired
+    private ApplicationEventPublisher applicationEventPublisher;
 
     /** 领取有效期默认天数（指定/公开统一口径：validEndTime 未传时兜底 gmt_create + 7 天） */
     private static final int GIFT_VALID_DAYS = 7;
@@ -262,6 +269,20 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         // F1 运营统计：赠送发出（withCode: 是否兑换码赠送）
         statsEventService.fire("gift_sent", userId, new com.alibaba.fastjson.JSONObject()
                 .fluentPut("withCode", GiftTypeEnum.PUBLIC.getCode() == reqVO.getGiftType()));
+
+        // 消息通知（S8）：指定赠送通知接收人（公开单无固定接收人不通知）
+        if (directGift) {
+            publishAppMessageEvent(new AppMessageEvent()
+                    .setUserId(reqVO.getReceiverUserId())
+                    .setMsgType(MessageConstants.MSG_TYPE_GIFT)
+                    .setTitle("收到物品赠送")
+                    .setContent(String.format("%s 向你赠送了 %d 件物品《%s》，点击查看详情并确认领取。",
+                            getDisplayNickname(appUserService.getById(userId)),
+                            reqVO.getQuantity(), getItemDisplayName(reqVO.getItemId())))
+                    .setBizType(MessageConstants.BIZ_TYPE_GIFT_CREATE)
+                    .setBizId(itemGift.getId())
+                    .setJumpRoute("giftDetail:" + itemGift.getId()));
+        }
 
         ItemGiftRspVO rspVO = BeanUtil.copyProperties(itemGift, ItemGiftRspVO.class);
         if (directGift) {
@@ -507,6 +528,18 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             shipRecordId = String.valueOf(ship.getId());
             shipDepositNo = ship.getDepositNo();
         }
+        // 消息通知（S8）：领取成功通知赠送人（bizId 带领取人+批次序号，同单多批领取各自成条）
+        String receiveItemName = withQuantity(getItemDisplayName(itemGift.getItemId()), receiveQuantity);
+        publishAppMessageEvent(new AppMessageEvent()
+                .setUserId(itemGift.getSenderUserId())
+                .setMsgType(MessageConstants.MSG_TYPE_GIFT)
+                .setTitle("赠送已被领取")
+                .setContent(String.format("你赠送的《%s》已被 %s 领取。",
+                        receiveItemName, getDisplayNickname(appUserService.getById(userId))))
+                .setBizType(MessageConstants.BIZ_TYPE_GIFT_RECEIVE)
+                .setBizId(itemGift.getId() + ":" + userId + ":" + receiveSeq)
+                .setJumpRoute("giftDetail:" + itemGift.getId()));
+
         Map<String, Object> data = new HashMap<>();
         data.put("shipRecordId", shipRecordId);
         data.put("shipDepositNo", shipDepositNo);
@@ -565,6 +598,20 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         // 重读最新领取量（停止领取前已提交的领取需计入），退回剩余未领取库存
         ItemGift latest = this.getById(giftId);
         returnRemainingStock(latest);
+
+        // 消息通知（S8）：撤回通知接收人（仅指定赠送有明确接收人；公开单不通知；无跳转路由进消息中心）
+        if (GiftTypeEnum.DIRECT.getCode() == latest.getGiftType()
+                && StrUtil.isNotBlank(latest.getReceiverUserId())) {
+            publishAppMessageEvent(new AppMessageEvent()
+                    .setUserId(latest.getReceiverUserId())
+                    .setMsgType(MessageConstants.MSG_TYPE_GIFT)
+                    .setTitle("赠送已取消")
+                    .setContent(String.format("%s 取消了向你赠送的《%s》。",
+                            getDisplayNickname(appUserService.getById(userId)),
+                            getItemDisplayName(latest.getItemId())))
+                    .setBizType(MessageConstants.BIZ_TYPE_GIFT_CANCEL)
+                    .setBizId(latest.getId()));
+        }
 
         return true;
     }
@@ -810,6 +857,18 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             throw new AppException(ExceptionEnum.GIFT_REJECT_NOT_ALLOWED);
         }
 
+        // 消息通知（S8）：拒绝通知赠送人（托管物进赠送人收件箱待收回）
+        publishAppMessageEvent(new AppMessageEvent()
+                .setUserId(itemGift.getSenderUserId())
+                .setMsgType(MessageConstants.MSG_TYPE_GIFT)
+                .setTitle("赠送被拒绝")
+                .setContent(String.format("%s 拒绝了你的赠送《%s》。",
+                        getDisplayNickname(appUserService.getById(userId)),
+                        getItemDisplayName(itemGift.getItemId())))
+                .setBizType(MessageConstants.BIZ_TYPE_GIFT_RESPOND)
+                .setBizId(itemGift.getId())
+                .setJumpRoute("giftDetail:" + itemGift.getId()));
+
         Map<String, Object> data = new HashMap<>();
         data.put("giftId", giftId);
         data.put("status", GiftStatusEnum.REJECTED.getCode());
@@ -963,6 +1022,18 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         }
         // 托管剩余物转回赠送人资产（复用退回入库逻辑：库存/sync/档案数量回补）
         returnRemainingStock(itemGift);
+
+        // 消息通知（S8）：收回成功通知赠送人本人（消息中心留痕）
+        publishAppMessageEvent(new AppMessageEvent()
+                .setUserId(userId)
+                .setMsgType(MessageConstants.MSG_TYPE_GIFT)
+                .setTitle("托管物已收回")
+                .setContent(String.format("你已将《%s》收回自己的资产，可在库存中查看。",
+                        getItemDisplayName(itemGift.getItemId())))
+                .setBizType(MessageConstants.BIZ_TYPE_GIFT_CLAIM_RETURN)
+                .setBizId(itemGift.getId())
+                .setJumpRoute("giftDetail:" + itemGift.getId()));
+
         return buildClaimReturnData(itemGift);
     }
 
@@ -1389,6 +1460,30 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             return "";
         }
         return ObjectUtil.isNotEmpty(user.getNickname()) ? user.getNickname() : user.getUsername();
+    }
+
+    /**
+     * 发布消息事件（S8 消息挂点）：文案已在业务侧组装为最终内容，
+     * 事务提交后由 AppMessageEventListener 异步落库+推送；发布异常不影响主业务
+     */
+    private void publishAppMessageEvent(AppMessageEvent event) {
+        try {
+            applicationEventPublisher.publishEvent(event);
+        } catch (Exception e) {
+            log.warn("[gift-message] 消息事件发布失败: bizType={} bizId={} userId={}",
+                    event.getBizType(), event.getBizId(), event.getUserId(), e);
+        }
+    }
+
+    /** 物品名查询兜底（消息文案用，物品被删/异常时占位） */
+    private String getItemDisplayName(String itemId) {
+        ItemInfo info = itemInfoService.getById(itemId);
+        return ObjectUtil.isEmpty(info) || StrUtil.isBlank(info.getName()) ? "物品" : info.getName();
+    }
+
+    /** 多数量物品名展示：qty>1 时《物品名》×N */
+    private String withQuantity(String itemName, int quantity) {
+        return quantity > 1 ? itemName + "×" + quantity : itemName;
     }
 
     @Override
