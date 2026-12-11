@@ -60,6 +60,9 @@ public class UserConfig implements Serializable {
     @Schema(description = "系统设置项")
     private String configs;
 
+    @Schema(description = "是否允许接收赠送：1-允许，0-关闭（原 tbl_user.giftReceiveEnabled 迁移）")
+    private Integer giftReceiveEnabled;
+
     @TableField(exist = false)
     private String userAccount;
 

@@ -13,7 +13,9 @@ import org.jeecg.modules.app.bean.enums.ExceptionEnum;
 import org.jeecg.modules.app.bean.exception.AppException;
 import org.jeecg.modules.app.bean.vo.login.ForgetPasswordVO;
 import org.jeecg.modules.app.bean.vo.login.UserInfoVO;
+import org.jeecg.modules.app.entity.UserConfig;
 import org.jeecg.modules.app.service.IAppUserService;
+import org.jeecg.modules.app.service.IUserConfigService;
 import org.jeecg.modules.app.utils.AppAuthUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -30,6 +32,9 @@ public class AppUserController extends JeecgController<AppUser, IAppUserService>
     @Autowired
     private org.jeecg.modules.app.service.IUserAmountService iUserAmountService;
 
+    @Autowired
+    private IUserConfigService iUserConfigService;
+
     @Operation(summary = "获取用户信息")
     @GetMapping(value = "/info")
     public Result<UserInfoVO> info(HttpServletRequest request) {
@@ -42,6 +47,10 @@ public class AppUserController extends JeecgController<AppUser, IAppUserService>
             throw new AppException(ExceptionEnum.USER_INFO_NOT_EXIST);
         }
         UserInfoVO userVO = JSONUtil.toBean(JSONUtil.toJsonStr(appUser), UserInfoVO.class);
+        // 接收赠送开关存 tbl_user_config，JSON 转换不再自带，单独补充（未设置默认开启）
+        UserConfig config = iUserConfigService.queryConfigByUserId(loginUser.getId());
+        userVO.setGiftReceiveEnabled(config == null || config.getGiftReceiveEnabled() == null
+                ? 1 : config.getGiftReceiveEnabled());
         // 附带积分余额
         UserAmount userAmount = iUserAmountService.queryByUserId(loginUser.getId());
         if (ObjectUtil.isEmpty(userAmount)) {
@@ -91,10 +100,17 @@ public class AppUserController extends JeecgController<AppUser, IAppUserService>
         if (enabled == null || (enabled != 0 && enabled != 1)) {
             throw new AppException(ExceptionEnum.REQUEST_PARAM_ERROR);
         }
-        AppUser update = new AppUser();
-        update.setId(loginUser.getId());
-        update.setGiftReceiveEnabled(enabled);
-        boolean isUpdateSuccess = iAppUserService.updateUserInfo(update);
+        UserConfig config = iUserConfigService.queryConfigByUserId(loginUser.getId());
+        boolean isUpdateSuccess;
+        if (ObjectUtil.isEmpty(config)) {
+            config = new UserConfig();
+            config.setUserId(loginUser.getId());
+            config.setGiftReceiveEnabled(enabled);
+            isUpdateSuccess = iUserConfigService.createUserConfig(config);
+        } else {
+            config.setGiftReceiveEnabled(enabled);
+            isUpdateSuccess = iUserConfigService.updateUserConfig(config);
+        }
         if (!isUpdateSuccess) {
             throw new AppException(ExceptionEnum.DATA_UPDATE_ERROR);
         }

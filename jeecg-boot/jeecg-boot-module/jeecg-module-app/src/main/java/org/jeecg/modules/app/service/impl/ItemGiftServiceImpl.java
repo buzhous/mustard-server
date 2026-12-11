@@ -39,6 +39,7 @@ import org.jeecg.modules.app.service.IItemGiftService;
 import org.jeecg.modules.app.service.IItemInfoService;
 import org.jeecg.modules.app.service.IItemSyncService;
 import org.jeecg.modules.app.service.IItemUserInventoryService;
+import org.jeecg.modules.app.service.IUserConfigService;
 import org.jeecg.modules.app.service.IUserStationBindService;
 import org.jeecg.modules.app.service.IUserStorageService;
 import org.jeecg.modules.app.service.IUserVirtualStationService;
@@ -80,6 +81,9 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
     @Lazy
     @Autowired
     private IAppUserService appUserService;
+
+    @Autowired
+    private IUserConfigService iUserConfigService;
 
     @Autowired
     private ItemGiftReceiveMapper itemGiftReceiveMapper;
@@ -181,7 +185,11 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
             if (ObjectUtil.isEmpty(receiver)) {
                 throw new AppException(ExceptionEnum.GIFT_NOT_EXIST);
             }
-            if (receiver.getGiftReceiveEnabled() != null && receiver.getGiftReceiveEnabled() == 0) {
+            // 开关存 tbl_user_config，未设置默认开启
+            UserConfig receiverConfig = iUserConfigService.queryConfigByUserId(reqVO.getReceiverUserId());
+            Integer receiveEnabled = (receiverConfig == null || receiverConfig.getGiftReceiveEnabled() == null)
+                    ? 1 : receiverConfig.getGiftReceiveEnabled();
+            if (receiveEnabled == 0) {
                 throw new AppException(ExceptionEnum.GIFT_RECEIVER_CLOSED);
             }
         }
@@ -990,9 +998,11 @@ public class ItemGiftServiceImpl extends ServiceImpl<ItemGiftMapper, ItemGift> i
         data.put("nickname", getDisplayNickname(receiver));
         data.put("avatar", receiver.getAvatar());
         data.put("intro", receiver.getIntro());
-        // 开关状态：关闭时 App 端提前置灰并提示，服务端 createGift 二次校验兜底
-        data.put("giftReceiveEnabled",
-                receiver.getGiftReceiveEnabled() == null ? 1 : receiver.getGiftReceiveEnabled());
+        // 开关状态（tbl_user_config）：关闭时 App 端提前置灰并提示，服务端 createGift 二次校验兜底
+        UserConfig receiverConfig = iUserConfigService.queryConfigByUserId(receiverUserId);
+        Integer receiveEnabled = (receiverConfig == null || receiverConfig.getGiftReceiveEnabled() == null)
+                ? 1 : receiverConfig.getGiftReceiveEnabled();
+        data.put("giftReceiveEnabled", receiveEnabled);
         return data;
     }
 

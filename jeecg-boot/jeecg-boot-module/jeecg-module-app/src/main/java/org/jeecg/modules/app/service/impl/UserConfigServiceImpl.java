@@ -36,6 +36,7 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
         if (ObjectUtil.isEmpty(userConfig)) {
             config.setIsRefreshTag(1); // 默认需要刷新
             config.setIsSyncOnlineItem(1); // 默认需要刷新
+            config.setGiftReceiveEnabled(1); // 默认允许接收赠送
             return this.save(config);
         }
         return true;
