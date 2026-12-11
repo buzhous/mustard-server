@@ -15,52 +15,65 @@
       />
       <span class="fce-type-label">主题类型（自动）：{{ derivedTypeLabel }}</span>
     </div>
-    <div class="fce-rows">
-      <div v-for="(row, index) in rows" :key="row.element" class="fce-row">
-        <div class="fce-row-main">
-          <span class="fce-element-tag">{{ elementLabel(row.element) }}</span>
-          <a-input v-model:value="row.name" class="fce-name-input" placeholder="组件字段名" />
-          <span class="fce-sort-label">排序 {{ index + 1 }}</span>
-          <span class="fce-show-label">显示</span>
-          <a-switch v-model:checked="row.visible" size="small" />
-          <span class="fce-row-actions">
-            <a-button type="link" size="small" :disabled="index === 0" @click="moveRow(index, -1)">上移</a-button>
-            <a-button type="link" size="small" :disabled="index === rows.length - 1" @click="moveRow(index, 1)">下移</a-button>
-            <a-button type="link" size="small" @click="row.advancedVisible = !row.advancedVisible">
-              {{ row.advancedVisible ? '收起' : '高级(JSON)' }}
-            </a-button>
-            <a-button
-              v-if="!isLockedElement(row.element)"
-              type="link"
-              size="small"
-              danger
-              @click="removeRow(index)"
-            >
-              移除
-            </a-button>
-            <a-tooltip v-else :title="isDefaultElement(row.element) ? '默认字段不可移除' : '必填三要素不可移除'">
-              <a-button type="link" size="small" disabled>移除</a-button>
-            </a-tooltip>
-          </span>
-        </div>
-        <div v-if="row.advancedVisible" class="fce-row-advanced">
-          <div class="fce-json-block">
-            <div class="fce-json-label">组件属性 attributes（JSON 对象，可空）</div>
-            <a-textarea v-model:value="row.attributesText" :rows="3" placeholder='如 {"placeholder": "请输入名称"}' />
+    <draggable
+      v-model="rows"
+      tag="div"
+      class="fce-rows"
+      item-key="element"
+      handle=".fce-drag-handle"
+      animation="150"
+      @end="emitValue"
+    >
+      <template #header>
+        <div v-if="rows.length === 0" class="fce-empty">请先添加组件</div>
+      </template>
+      <template #item="{ element: row, index }">
+        <div class="fce-row">
+          <div class="fce-row-main">
+            <HolderOutlined class="fce-drag-handle" />
+            <span class="fce-element-tag">{{ elementLabel(row.element) }}</span>
+            <a-input v-model:value="row.name" class="fce-name-input" placeholder="组件字段名" />
+            <span class="fce-sort-label">排序 {{ index + 1 }}</span>
+            <span class="fce-show-label">显示</span>
+            <a-switch v-model:checked="row.visible" size="small" />
+            <span class="fce-row-actions">
+              <a-button type="link" size="small" @click="row.advancedVisible = !row.advancedVisible">
+                {{ row.advancedVisible ? '收起' : '高级(JSON)' }}
+              </a-button>
+              <a-button
+                v-if="!isLockedElement(row.element)"
+                type="link"
+                size="small"
+                danger
+                @click="removeRow(index)"
+              >
+                移除
+              </a-button>
+              <a-tooltip v-else :title="isDefaultElement(row.element) ? '默认字段不可移除' : '必填三要素不可移除'">
+                <a-button type="link" size="small" disabled>移除</a-button>
+              </a-tooltip>
+            </span>
           </div>
-          <div class="fce-json-block">
-            <div class="fce-json-label">组件内容 content（JSON 对象，可空）</div>
-            <a-textarea v-model:value="row.contentText" :rows="3" placeholder='如 {"text": "默认文本"}' />
+          <div v-if="row.advancedVisible" class="fce-row-advanced">
+            <div class="fce-json-block">
+              <div class="fce-json-label">组件属性 attributes（JSON 对象，可空）</div>
+              <a-textarea v-model:value="row.attributesText" :rows="3" placeholder='如 {"placeholder": "请输入名称"}' />
+            </div>
+            <div class="fce-json-block">
+              <div class="fce-json-label">组件内容 content（JSON 对象，可空）</div>
+              <a-textarea v-model:value="row.contentText" :rows="3" placeholder='如 {"text": "默认文本"}' />
+            </div>
           </div>
         </div>
-      </div>
-      <div v-if="rows.length === 0" class="fce-empty">请先添加组件</div>
-    </div>
+      </template>
+    </draggable>
   </div>
 </template>
 
 <script lang="ts" setup>
   import { ref, watch, computed, onMounted } from 'vue';
+  import { HolderOutlined } from '@ant-design/icons-vue';
+  import draggable from 'vuedraggable';
   import { useMessage } from '/@/hooks/web/useMessage';
   import { getFieldElementOptions, FieldElementOption } from '/@/api/base/fieldElementApi';
 
@@ -88,6 +101,16 @@
       dictOptions.value = await getFieldElementOptions();
     } catch (e) {
       createMessage.error('字段字典加载失败，请刷新重试');
+      return;
+    }
+    // 预置行先于字典创建（新增时 value 为空串即建行），字典加载完成后回填空名称
+    for (const row of rows.value) {
+      if (!row.name) {
+        const meta = dictOptions.value.find((item) => item.element === row.element);
+        if (meta?.name) {
+          row.name = meta.name;
+        }
+      }
     }
   });
 
@@ -101,7 +124,8 @@
 
   const rows = ref<RowItem[]>([]);
   const addElementKey = ref<number | undefined>(undefined);
-  let lastEmitted = '';
+  // 回写防抖哨兵：初始为 null，避免与新增场景的空串 value 撞车导致预置行不创建
+  let lastEmitted: string | null = null;
 
   const isRequiredElement = (element: number) => REQUIRED_ELEMENTS.includes(element);
   const isLockedElement = (element: number) => LOCKED_ELEMENTS.includes(element);
@@ -230,14 +254,6 @@
     emitValue();
   }
 
-  function moveRow(index: number, offset: number) {
-    const target = index + offset;
-    if (target < 0 || target >= rows.value.length) return;
-    const [row] = rows.value.splice(index, 1);
-    rows.value.splice(target, 0, row);
-    emitValue();
-  }
-
   /** 校验：组件属性/组件内容必须为合法 JSON 对象；返回错误信息，null 表示通过 */
   function validate(): string | null {
     if (rows.value.length === 0) {
@@ -330,6 +346,20 @@
         display: flex;
         align-items: center;
         gap: 10px;
+
+        .fce-drag-handle {
+          cursor: grab;
+          color: #bbb;
+          font-size: 14px;
+
+          &:hover {
+            color: #666;
+          }
+
+          &:active {
+            cursor: grabbing;
+          }
+        }
 
         .fce-element-tag {
           min-width: 68px;

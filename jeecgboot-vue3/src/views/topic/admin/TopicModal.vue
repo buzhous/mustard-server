@@ -26,7 +26,7 @@
   import { useMessage } from '/@/hooks/web/useMessage';
   // 声明Emits
   const emit = defineEmits(['success', 'register']);
-  const { createErrorNotification } = useMessage();
+  const { notification } = useMessage();
   const isUpdate = ref(true);
   const fieldsValue = ref('');
   const fieldEditorRef = ref();
@@ -67,7 +67,7 @@
   async function handleSubmit() {
     const fieldError = fieldEditorRef.value?.validate?.();
     if (fieldError) {
-      createErrorNotification({ message: fieldError });
+      notification.error({ message: fieldError });
       return;
     }
     try {
